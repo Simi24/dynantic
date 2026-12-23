@@ -91,9 +91,11 @@ nav:
     - TTL: guide/ttl.md
     - Auto-UUID: guide/auto-uuid.md
     - Polymorphism: guide/polymorphism.md
+    - Async: guide/async.md
   - Integration:
     - FastAPI: integration/fastapi.md
     - Configuration: integration/configuration.md
+    - AWS Emulator Testing: integration/aws-emulator.md
     - LocalStack Testing: integration/localstack.md
   - API Reference:
     - DynamoModel: reference/model.md
@@ -106,6 +108,7 @@ nav:
     - Batch: reference/batch.md
     - Pagination: reference/pagination.md
     - Client: reference/client.md
+    - Async: reference/async.md
     - Exceptions: reference/exceptions.md
   - Comparison: comparison.md
   - Contributing: contributing.md

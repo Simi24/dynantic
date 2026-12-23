@@ -14,11 +14,11 @@ cd dynantic
 uv sync --dev
 ```
 
-Integration tests run against [LocalStack](https://www.localstack.cloud/) via
+Integration tests run against [AWS Emulator](https://github.com/aws/aws-emulator) via
 Docker Compose:
 
 ```bash
-docker compose up -d   # start LocalStack (DynamoDB on :4566)
+docker compose up -d --build --wait   # DynamoDB on https://127.0.0.1:9297
 ```
 
 ## Running Tests
@@ -27,7 +27,7 @@ docker compose up -d   # start LocalStack (DynamoDB on :4566)
 # Unit tests only (fast, no Docker required)
 uv run pytest -m unit
 
-# Integration tests (requires LocalStack running)
+# Integration tests (requires AWS Emulator running)
 uv run pytest -m integration
 
 # Everything, with coverage

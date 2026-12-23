@@ -1,5 +1,5 @@
 """
-Integration tests for pagination functionality against LocalStack.
+Integration tests for pagination functionality against AWS Emulator.
 
 Tests the page() and scan_page() methods with real DynamoDB operations.
 """
@@ -181,9 +181,7 @@ class TestScanPaginationIntegration:
             integration_user_model(**user_data).save()
 
         page1 = integration_user_model.scan().limit(3).page()
-        page2 = integration_user_model.scan().limit(3).page(
-            start_key=page1.last_evaluated_key
-        )
+        page2 = integration_user_model.scan().limit(3).page(start_key=page1.last_evaluated_key)
 
         page1_emails = {item.email for item in page1.items}
         page2_emails = {item.email for item in page2.items}

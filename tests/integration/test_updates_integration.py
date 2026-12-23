@@ -5,7 +5,7 @@ from dynantic.exceptions import ConditionalCheckFailedError
 
 @pytest.mark.integration
 class TestUpdatesIntegration:
-    """Test atomic update operations against LocalStack."""
+    """Test atomic update operations against AWS Emulator."""
 
     def test_update_set_simple(self, clean_comprehensive_tables, comprehensive_user_model):
         """Test simple SET operation."""
@@ -204,7 +204,7 @@ class TestUpdatesIntegration:
 
 @pytest.mark.integration
 class TestFunctionalUpdatesIntegration:
-    """Test if_not_exists and list_append update operations against LocalStack."""
+    """Test if_not_exists and list_append update operations against AWS Emulator."""
 
     def test_set_if_not_exists_does_not_overwrite_existing(
         self, clean_integration_tables, integration_user_model

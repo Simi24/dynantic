@@ -1,5 +1,5 @@
 """
-Integration tests for filter support on queries and scans against LocalStack.
+Integration tests for filter support on queries and scans against AWS Emulator.
 
 These tests verify that filtering on non-primary key fields works correctly
 with real DynamoDB through Local Stack.

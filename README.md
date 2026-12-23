@@ -18,7 +18,7 @@
 
 ---
 
-Dynantic is a **synchronous-first** Python ORM for Amazon DynamoDB that combines Pydantic v2 validation with an elegant query DSL.
+Dynantic is a Python ORM for Amazon DynamoDB, with sync and async APIs, that combines Pydantic v2 validation with an elegant query DSL.
 
 ## Features
 
@@ -33,6 +33,7 @@ Dynantic is a **synchronous-first** Python ORM for Amazon DynamoDB that combines
 - Batch operations with auto-chunking and retry
 - ACID transactions across tables
 - TTL support with automatic datetime/epoch conversion
+- Native async API on the same models (`await User.aget(...)`)
 - Auto-UUID with `Key(auto=True)` and INSERT-safe `create()`
 
 **Optimized for**: AWS Lambda, serverless functions, FastAPI, batch jobs, and scripts.
@@ -41,6 +42,7 @@ Dynantic is a **synchronous-first** Python ORM for Amazon DynamoDB that combines
 
 ```bash
 pip install dynantic
+pip install "dynantic[async]"  # with async support
 ```
 
 **Requirements:** Python 3.10+ · pydantic >= 2.6.0 · boto3 >= 1.34.0
@@ -92,6 +94,18 @@ User.update("user-123", "john@example.com") \
 User.delete("user-123", "john@example.com")
 ```
 
+With the `async` extra, the same model works with `await`:
+
+```python
+from dynantic import create_async_client, set_async_client
+
+async with create_async_client() as client:
+    set_async_client(client)
+    user = await User.aget("user-123", "john@example.com")
+    async for user in User.query("user-123"):
+        print(user.name)
+```
+
 > **[Full documentation and guides](https://simi24.github.io/dynantic)**
 
 ## Used in production
@@ -110,7 +124,7 @@ User.delete("user-123", "john@example.com")
 git clone https://github.com/Simi24/dynantic.git
 cd dynantic
 uv sync --dev
-docker compose up -d  # Start LocalStack
+docker compose up -d --build --wait  # Start AWS Emulator
 uv run pytest
 ```
 

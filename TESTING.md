@@ -6,7 +6,7 @@ This document provides comprehensive information about the testing setup for the
 
 Dynantic uses a comprehensive testing strategy that includes:
 - **Unit tests** with mocked dependencies for fast, isolated testing
-- **Integration tests** against LocalStack for realistic DynamoDB interactions
+- **Integration tests** against AWS Emulator for realistic DynamoDB interactions
 - **Edge case and error handling tests** for robustness
 - **Continuous Integration** with GitHub Actions
 
@@ -18,8 +18,10 @@ tests/
 ├── conftest.py                 # Shared pytest fixtures and configuration
 ├── helpers/
 │   ├── __init__.py
-│   └── localstack.py          # LocalStack helper utilities
-├── integration/               # Integration tests (require LocalStack)
+│   ├── emulator.py            # AWS Emulator connection settings
+│   ├── tables.py              # Table helper utilities
+│   └── async_parity.py        # Routes the sync API through the async one
+├── integration/               # Integration tests (require AWS Emulator)
 │   ├── __init__.py
 │   ├── test_crud_integration.py    # CRUD operations
 │   ├── test_query_integration.py   # Query operations
@@ -44,8 +46,8 @@ tests/
 
 1. **Python 3.10+** - Required for the project
 2. **uv** - Modern Python package manager (recommended)
-3. **Docker** - Required for LocalStack
-4. **LocalStack** - Local AWS services emulation
+3. **Docker** - Required for AWS Emulator
+4. **AWS Emulator** - Started by Docker Compose
 
 ### Installation
 
@@ -68,7 +70,7 @@ uv run pytest
 # Run unit tests only (fast)
 uv run pytest tests/unit/
 
-# Run integration tests (requires LocalStack)
+# Run integration tests (requires AWS Emulator)
 uv run pytest tests/integration/
 
 # Run with coverage
@@ -91,18 +93,28 @@ uv run pytest tests/unit/ -v
 
 #### Integration Tests (`pytest -m integration` or `pytest tests/integration/`)
 
-- **Realistic**: Use LocalStack for actual DynamoDB API calls
-- **Slow**: Require Docker and LocalStack startup
+- **Realistic**: Use AWS Emulator for actual DynamoDB API calls
+- **Slow**: Require Docker and AWS Emulator startup
 - **Comprehensive**: Test real serialization/deserialization
-- **CI**: Run in CI with LocalStack service
+- **CI**: Run in CI with AWS Emulator service
 
 ```bash
-# Start LocalStack (in another terminal)
-docker compose up localstack
+# Start AWS Emulator 
+docker compose up -d --build --wait
 
 # Run integration tests
 uv run pytest tests/integration/ -v
 ```
+
+### Async Parity
+
+With `DYNANTIC_TEST_ASYNC=1`, the integration suite runs every sync call through its async counterpart (see `tests/helpers/async_parity.py`), so both APIs satisfy the same tests:
+
+```bash
+DYNANTIC_TEST_ASYNC=1 uv run pytest tests/integration/
+```
+
+Async-only behavior (concurrency, cancellation, client scoping) is covered by `tests/integration/test_async_integration.py`.
 
 ### Test Markers
 
@@ -120,25 +132,26 @@ pytest -m slow
 pytest -m "not slow"
 ```
 
-### LocalStack Setup
+### AWS Emulator Setup
 
-For integration tests, you need LocalStack running:
+Integration tests run against [AWS Emulator](https://github.com/aws/aws-emulator), plus a container with the real Lambda runtime for `test_lambda_integration.py`:
 
 ```bash
-# Using Docker Compose (recommended)
-docker compose up localstack
-
-# Or using Docker directly
-docker run --rm -d \
-  --name localstack \
-  -p 4566:4566 \
-  -e SERVICES=dynamodb \
-  localstack/localstack:3.0
+docker compose up -d --build --wait
 ```
 
-Wait for LocalStack to be ready:
+- The emulator writes its credentials and CA certificate to `.emulator/<port>/`; `tests/helpers/emulator.py` reads them and passes them explicitly, so tests never use your AWS credentials.
+- State is in memory: `docker compose restart` gives you a clean slate (it also restarts the Lambda container).
+- On Linux, if your user ID is not 1000, set `EMULATOR_UID=$(id -u) EMULATOR_GID=$(id -g)`.
+- `EMULATOR_PORT` (9297) and `LAMBDA_PORT` (9298) change the published ports.
+- After changing `dynantic/`, rebuild with `--build` so that the Lambda container picks up the change.
+
+Tables are isolated per region, so the sync and async runs can go in parallel:
+
 ```bash
-curl http://localhost:4566/_localstack/health
+uv run pytest tests/integration/ &
+DYNANTIC_TEST_ASYNC=1 EMULATOR_REGION=us-east-1 uv run pytest tests/integration/ &
+wait
 ```
 
 ## Test Fixtures
@@ -154,10 +167,10 @@ curl http://localhost:4566/_localstack/health
 
 #### Integration Test Fixtures
 
-- `localstack_client`: Real boto3 client connected to LocalStack
-- `localstack_helper`: LocalStackHelper utility class
-- `integration_user_model`: User model configured for LocalStack
-- `integration_message_model`: Message model configured for LocalStack
+- `dynamodb_client`: Real boto3 client connected to AWS Emulator
+- `table_helper`: TableHelper utility class
+- `integration_user_model`: User model configured for AWS Emulator
+- `integration_message_model`: Message model configured for AWS Emulator
 - `clean_integration_tables`: Ensures fresh tables for each test
 
 ### Sample Test Models
@@ -272,7 +285,7 @@ The project uses GitHub Actions for CI with the following jobs:
 
 1. **Test** - Runs on multiple Python versions (3.9-3.13)
    - Unit tests (always)
-   - Integration tests with LocalStack
+   - Integration tests with AWS Emulator
    - Coverage reporting to Codecov
 
 2. **Lint** - Code quality checks
@@ -295,17 +308,17 @@ uv run ruff format --check dynantic/ tests/
 
 ### Common Issues
 
-#### LocalStack Connection Issues
+#### AWS Emulator Connection Issues
 
 ```bash
-# Check LocalStack status
-curl http://localhost:4566/_localstack/health
+# Check AWS Emulator status
+curl -k https://127.0.0.1:9297/__admin/health
 
-# Check LocalStack logs
-docker compose logs localstack
+# Check AWS Emulator logs
+docker compose logs emulator
 
-# Restart LocalStack
-docker compose restart localstack
+# Restart AWS Emulator
+docker compose restart
 ```
 
 #### Test Isolation
@@ -394,7 +407,7 @@ When fixing bugs:
 ### Test Failures
 
 **Unit tests failing**: Check mock configurations and test logic
-**Integration tests failing**: Verify LocalStack is running and healthy
+**Integration tests failing**: Verify AWS Emulator is running and healthy
 **Coverage low**: Add tests for uncovered code paths
 **CI failing**: Check GitHub Actions logs for specific errors
 

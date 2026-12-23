@@ -1,8 +1,8 @@
 """
-Integration tests for CRUD operations against LocalStack.
+Integration tests for CRUD operations against AWS Emulator.
 
 These tests verify that the DynamoModel class works correctly with
-real DynamoDB operations through LocalStack.
+real DynamoDB operations through AWS Emulator.
 """
 
 import pytest

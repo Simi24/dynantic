@@ -1,15 +1,40 @@
+# AWS Emulator (https://github.com/aws/aws-emulator): state is in memory, a restart is a clean slate.
 services:
-  localstack:
-    image: localstack/localstack:latest
-    container_name: dynantic_playground
+  emulator:
+    image: dynantic-emulator
+    build: ./docker/emulator
+    container_name: dynantic_emulator
+    command: ["-p", "${EMULATOR_PORT:-9297}", "--telemetry", "off"]
+    user: "${EMULATOR_UID:-1000}:${EMULATOR_GID:-1000}"
+    mem_limit: 1500m
+    # The emulator writes its CA certificate and credentials here, where the tests read them
+    volumes:
+      - ./.emulator:/home/emulator/.aws/emulator
     ports:
-      - "4566:4566"
+      - "127.0.0.1:${EMULATOR_PORT:-9297}:${EMULATOR_PORT:-9297}"
+      - "127.0.0.1:${LAMBDA_PORT:-9298}:8080"  # the lambda service below
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sfk https://127.0.0.1:${EMULATOR_PORT:-9297}/__admin/health"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  # FastAPI + Mangum on the real Lambda runtime, talking to the emulator's DynamoDB.
+  # Shares the emulator's network, so its endpoint and certificate are valid here too.
+  lambda:
+    build:
+      context: .
+      dockerfile: tests/lambda_app/Dockerfile
+    network_mode: service:emulator
+    depends_on:
+      emulator:
+        condition: service_healthy
+    mem_limit: 512m
+    volumes:
+      - ./.emulator:/emulator:ro
     environment:
-      - SERVICES=dynamodb
-      - DEBUG=0
-      - DOCKER_HOST=unix:///var/run/docker.sock
-      # AWS_ACCESS_KEY_ID e SECRET servono a far contento l'SDK interno, 
-      # anche se non controlla le credenziali davvero.
-      - AWS_ACCESS_KEY_ID=test
-      - AWS_SECRET_ACCESS_KEY=test
-      - AWS_DEFAULT_REGION=eu-south-1
+      AWS_ENDPOINT_URL: https://127.0.0.1:${EMULATOR_PORT:-9297}
+      AWS_SHARED_CREDENTIALS_FILE: /emulator/${EMULATOR_PORT:-9297}/emulator_credentials
+      AWS_CA_BUNDLE: /emulator/${EMULATOR_PORT:-9297}/ca.pem
+      AWS_DEFAULT_REGION: eu-west-1
+      AWS_EC2_METADATA_DISABLED: "true"

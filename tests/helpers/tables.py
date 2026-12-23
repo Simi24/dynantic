@@ -1,36 +1,29 @@
 """
 Integration test helpers for Dynantic.
 
-This module provides utilities for setting up and managing LocalStack
+This module provides utilities for setting up and managing AWS Emulator
 resources during integration tests.
 """
 
 import time
 from typing import Any
 
-import boto3
 from botocore.exceptions import ClientError
 
+# The default waiter polls every 20 seconds, far too slow for a local emulator
+WAITER_CONFIG = {"Delay": 1, "MaxAttempts": 60}
 
-class LocalStackHelper:
+
+class TableHelper:
     """
-    Helper class for managing LocalStack resources in integration tests.
+    Helper class for managing AWS Emulator resources in integration tests.
 
     Provides methods for creating tables, seeding data, and cleaning up
     resources between tests.
     """
 
-    def __init__(self, endpoint_url: str = "http://localhost:4566", region: str = "eu-south-1"):
-        """Initialize LocalStack helper with connection details."""
-        self.endpoint_url = endpoint_url
-        self.region = region
-        self.client = boto3.client(
-            "dynamodb",
-            endpoint_url=endpoint_url,
-            region_name=region,
-            aws_access_key_id="test",
-            aws_secret_access_key="test",
-        )
+    def __init__(self, client: Any) -> None:
+        self.client = client
 
     def create_table(
         self,
@@ -39,8 +32,6 @@ class LocalStackHelper:
         pk_type: str = "S",
         sk_name: str | None = None,
         sk_type: str = "S",
-        read_capacity: int = 5,
-        write_capacity: int = 5,
     ) -> None:
         """
         Create a DynamoDB table with the specified schema.
@@ -51,8 +42,6 @@ class LocalStackHelper:
             pk_type: Partition key attribute type (S, N, B)
             sk_name: Sort key attribute name (optional)
             sk_type: Sort key attribute type (S, N, B)
-            read_capacity: Read capacity units
-            write_capacity: Write capacity units
         """
         key_schema = [{"AttributeName": pk_name, "KeyType": "HASH"}]
         attr_defs = [{"AttributeName": pk_name, "AttributeType": pk_type}]
@@ -66,19 +55,20 @@ class LocalStackHelper:
                 TableName=table_name,
                 KeySchema=key_schema,
                 AttributeDefinitions=attr_defs,
-                ProvisionedThroughput={
-                    "ReadCapacityUnits": read_capacity,
-                    "WriteCapacityUnits": write_capacity,
-                },
+                BillingMode="PAY_PER_REQUEST",
             )  # type: ignore[arg-type]
 
             # Wait for table to be active
-            self.client.get_waiter("table_exists").wait(TableName=table_name)
+            self.client.get_waiter("table_exists").wait(
+                TableName=table_name, WaiterConfig=WAITER_CONFIG
+            )
 
         except ClientError as e:
             if e.response["Error"]["Code"] == "ResourceInUseException":
                 # Table already exists, just ensure it's active
-                self.client.get_waiter("table_exists").wait(TableName=table_name)
+                self.client.get_waiter("table_exists").wait(
+                    TableName=table_name, WaiterConfig=WAITER_CONFIG
+                )
             else:
                 raise
 
@@ -90,8 +80,6 @@ class LocalStackHelper:
         sk_name: str | None = None,
         sk_type: str = "S",
         gsi_definitions: list[dict[str, Any]] | None = None,
-        read_capacity: int = 5,
-        write_capacity: int = 5,
     ) -> None:
         """
         Create a DynamoDB table with Global Secondary Indexes.
@@ -108,10 +96,6 @@ class LocalStackHelper:
                 - pk_type: GSI partition key type (S, N, B)
                 - sk_name: GSI sort key attribute name (optional)
                 - sk_type: GSI sort key type (S, N, B)
-                - read_capacity: GSI read capacity units (default: 5)
-                - write_capacity: GSI write capacity units (default: 5)
-            read_capacity: Table read capacity units
-            write_capacity: Table write capacity units
         """
         key_schema = [{"AttributeName": pk_name, "KeyType": "HASH"}]
         attr_defs = [{"AttributeName": pk_name, "AttributeType": pk_type}]
@@ -144,10 +128,6 @@ class LocalStackHelper:
                         "IndexName": gsi_def["index_name"],
                         "KeySchema": gsi_key_schema,
                         "Projection": {"ProjectionType": "ALL"},
-                        "ProvisionedThroughput": {
-                            "ReadCapacityUnits": gsi_def.get("read_capacity", 5),
-                            "WriteCapacityUnits": gsi_def.get("write_capacity", 5),
-                        },
                     }
                 )
 
@@ -155,10 +135,7 @@ class LocalStackHelper:
             "TableName": table_name,
             "KeySchema": key_schema,
             "AttributeDefinitions": attr_defs,
-            "ProvisionedThroughput": {
-                "ReadCapacityUnits": read_capacity,
-                "WriteCapacityUnits": write_capacity,
-            },
+            "BillingMode": "PAY_PER_REQUEST",
         }
 
         if global_secondary_indexes:
@@ -168,12 +145,16 @@ class LocalStackHelper:
             self.client.create_table(**table_kwargs)  # type: ignore[arg-type]
 
             # Wait for table to be active
-            self.client.get_waiter("table_exists").wait(TableName=table_name)
+            self.client.get_waiter("table_exists").wait(
+                TableName=table_name, WaiterConfig=WAITER_CONFIG
+            )
 
         except ClientError as e:
             if e.response["Error"]["Code"] == "ResourceInUseException":
                 # Table already exists, just ensure it's active
-                self.client.get_waiter("table_exists").wait(TableName=table_name)
+                self.client.get_waiter("table_exists").wait(
+                    TableName=table_name, WaiterConfig=WAITER_CONFIG
+                )
             else:
                 raise
 
@@ -186,7 +167,9 @@ class LocalStackHelper:
         """
         try:
             self.client.delete_table(TableName=table_name)
-            self.client.get_waiter("table_not_exists").wait(TableName=table_name)
+            self.client.get_waiter("table_not_exists").wait(
+                TableName=table_name, WaiterConfig=WAITER_CONFIG
+            )
         except ClientError as e:
             if e.response["Error"]["Code"] != "ResourceNotFoundException":
                 raise

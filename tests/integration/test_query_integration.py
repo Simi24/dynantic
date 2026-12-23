@@ -1,8 +1,8 @@
 """
-Integration tests for DynamoQueryBuilder against LocalStack.
+Integration tests for DynamoQueryBuilder against AWS Emulator.
 
 These tests verify that query operations work correctly with real DynamoDB
-through LocalStack, including various condition types and method chaining.
+through AWS Emulator, including various condition types and method chaining.
 """
 
 import pytest
@@ -305,7 +305,7 @@ class TestQueryBuilderIntegration:
 
 @pytest.mark.integration
 class TestQueryCountAndProjection:
-    """Test .count() and .values()/.values_list() against LocalStack."""
+    """Test .count() and .values()/.values_list() against AWS Emulator."""
 
     def _seed_general(self, model, sample_messages_data):
         saved = [d for d in sample_messages_data if d["room_id"] == "general"]

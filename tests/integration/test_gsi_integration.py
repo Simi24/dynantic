@@ -1,7 +1,7 @@
 """
 Integration tests for Global Secondary Index (GSI) functionality.
 
-These tests verify that GSI queries and scans work correctly against LocalStack.
+These tests verify that GSI queries and scans work correctly against AWS Emulator.
 """
 
 import pytest
@@ -9,7 +9,7 @@ import pytest
 
 @pytest.mark.integration
 class TestGSIQueryIntegration:
-    """Test GSI query operations against LocalStack."""
+    """Test GSI query operations against AWS Emulator."""
 
     def test_query_gsi_partition_key_only(
         self, clean_gsi_tables, integration_order_model, sample_orders_data
@@ -122,7 +122,7 @@ class TestGSIQueryIntegration:
 
 @pytest.mark.integration
 class TestGSIScanIntegration:
-    """Test GSI scan operations against LocalStack."""
+    """Test GSI scan operations against AWS Emulator."""
 
     def test_scan_gsi_table(self, clean_gsi_tables, integration_order_model, sample_orders_data):
         """Test scanning a GSI."""
