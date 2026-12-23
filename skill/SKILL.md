@@ -5,7 +5,7 @@ description: "Use this skill when the user explicitly asks to use dynantic or wh
 
 # Dynantic — Type-Safe DynamoDB ORM
 
-Dynantic wraps boto3's low-level DynamoDB client with Pydantic v2 validation. It's synchronous-first, designed for AWS Lambda and FastAPI.
+Dynantic wraps boto3's low-level DynamoDB client with Pydantic v2 validation. It has sync and async APIs, designed for AWS Lambda and FastAPI.
 
 **Install:** `pip install dynantic`
 **Requires:** Python 3.10+, pydantic >= 2.6.0, boto3 >= 1.34.0
@@ -633,7 +633,7 @@ logging.getLogger("dynantic").setLevel(logging.INFO)
 3. **Filter != Key condition** — Filters don't reduce RCU cost. Design your keys for your access patterns.
 4. **save() overwrites** — It's a PutItem. Use `condition=Attr("pk").not_exists()` for create-only, or use `create()`.
 5. **Table must exist** — Dynantic doesn't create tables. Use Terraform or `awslocal`.
-6. **Async** — Dynantic is synchronous. In FastAPI, wrap with `asyncio.to_thread()` or use sync endpoints.
+6. **Async** — Install `dynantic[async]`, register a client with `set_async_client()`, then use the `a`-prefixed methods (`aget`, `asave`, `aexecute`, `aall`, `async for`). Never call sync methods inside `async def`.
 7. **batch_get order** — DynamoDB does not guarantee order in batch_get responses. Sort after fetching if needed.
 8. **Transaction limits** — Max 100 items per transaction. Dynantic validates this and raises `ValidationError`.
 

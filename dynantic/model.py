@@ -18,9 +18,10 @@ if TYPE_CHECKING:
     from .scan import DynamoScanBuilder
     from .updates import UpdateBuilder
 
-from ._logging import logger, redact_key
+from . import _operations as ops
+from .async_model import AsyncModelMixin
 from .client import get_client, set_client, using_client
-from .config import ModelOptions, convert_ttl_fields
+from .config import ModelOptions
 from .exceptions import handle_dynamo_errors
 from .metaclass import DynamoMeta
 from .query import DynamoQueryBuilder
@@ -30,7 +31,7 @@ from .serializer import DynamoSerializer
 T = TypeVar("T", bound="DynamoModel")
 
 
-class DynamoModel(BaseModel, metaclass=DynamoMeta):
+class DynamoModel(BaseModel, AsyncModelMixin, metaclass=DynamoMeta):
     """
     The Base Class users will inherit from.
     Combines Pydantic validation with DynamoDB operations.
@@ -68,7 +69,7 @@ class DynamoModel(BaseModel, metaclass=DynamoMeta):
     @classmethod
     def set_client(cls, client: Any) -> None:
         """
-        Allows injecting a custom Boto3/aioboto3 client.
+        Allows injecting a custom boto3 client (see ``set_async_client`` for async).
         Useful for testing or advanced configurations.
         """
         set_client(client)
@@ -91,25 +92,12 @@ class DynamoModel(BaseModel, metaclass=DynamoMeta):
         Usage:
             DynamoModel.transact_save([user, order, log_entry])
         """
-        from .transactions import TRANSACT_LIMIT, TransactPut
-
-        if len(items) > TRANSACT_LIMIT:
-            from .exceptions import ValidationError
-
-            raise ValidationError(f"Transaction limit is {TRANSACT_LIMIT} items, got {len(items)}")
+        from .transactions import TransactPut
 
         actions = [TransactPut(item) for item in items]
-        transact_items = [a._to_transact_item() for a in actions]
-
-        client = cls._get_client()
-
-        logger.info(
-            "Transact save",
-            extra={"item_count": len(items), "operation": "transact_save"},
-        )
-
+        transact_items = ops.prepare_transaction("transact_save", actions, unit="item")
         with handle_dynamo_errors():
-            client.transact_write_items(TransactItems=transact_items)
+            cls._get_client().transact_write_items(TransactItems=transact_items)
 
     @classmethod
     def transact_write(cls: type[T], actions: list[Any]) -> None:
@@ -133,26 +121,9 @@ class DynamoModel(BaseModel, metaclass=DynamoMeta):
                 TransactConditionCheck(User, Attr("status").eq("active"), user_id="u1"),
             ])
         """
-        from .transactions import TRANSACT_LIMIT
-
-        if len(actions) > TRANSACT_LIMIT:
-            from .exceptions import ValidationError
-
-            raise ValidationError(
-                f"Transaction limit is {TRANSACT_LIMIT} actions, got {len(actions)}"
-            )
-
-        transact_items = [a._to_transact_item() for a in actions]
-
-        client = cls._get_client()
-
-        logger.info(
-            "Transact write",
-            extra={"action_count": len(actions), "operation": "transact_write"},
-        )
-
+        transact_items = ops.prepare_transaction("transact_write", actions)
         with handle_dynamo_errors():
-            client.transact_write_items(TransactItems=transact_items)
+            cls._get_client().transact_write_items(TransactItems=transact_items)
 
     @classmethod
     def transact_get(cls: type[T], actions: list[Any]) -> list["DynamoModel | None"]:
@@ -178,38 +149,10 @@ class DynamoModel(BaseModel, metaclass=DynamoMeta):
                 TransactGet(Order, order_id="o1"),
             ])
         """
-        from .transactions import TRANSACT_LIMIT
-
-        if len(actions) > TRANSACT_LIMIT:
-            from .exceptions import ValidationError
-
-            raise ValidationError(
-                f"Transaction limit is {TRANSACT_LIMIT} actions, got {len(actions)}"
-            )
-
-        transact_items = [a._to_transact_item() for a in actions]
-
-        client = cls._get_client()
-
-        logger.info(
-            "Transact get",
-            extra={"action_count": len(actions), "operation": "transact_get"},
-        )
-
+        transact_items = ops.prepare_transaction("transact_get", actions)
         with handle_dynamo_errors():
-            response = client.transact_get_items(TransactItems=transact_items)
-
-        results: list[DynamoModel | None] = []
-        for i, resp_item in enumerate(response.get("Responses", [])):
-            item_data = resp_item.get("Item")
-            if item_data:
-                model_cls = actions[i].model_cls
-                raw_data = model_cls._serializer.from_dynamo(item_data)
-                results.append(model_cls._deserialize_item(raw_data))
-            else:
-                results.append(None)
-
-        return results
+            response = cls._get_client().transact_get_items(TransactItems=transact_items)
+        return ops.parse_transact_get(actions, response)
 
     # ── Batch Operations ─────────────────────────────────────────────
 
@@ -230,20 +173,11 @@ class DynamoModel(BaseModel, metaclass=DynamoMeta):
         """
         from .batch import batch_get_with_retry
 
-        client = cls._get_client()
-        config = cls._meta
-
-        dynamo_keys = [cls._serializer.to_dynamo(k) for k in keys]
-
-        logger.info(
-            "Batch get",
-            extra={"table": config.table_name, "key_count": len(keys), "operation": "batch_get"},
-        )
-
-        with handle_dynamo_errors(table_name=config.table_name):
-            raw_items = batch_get_with_retry(client, config.table_name, dynamo_keys)
-
-        return [cls._deserialize_item(cls._serializer.from_dynamo(item)) for item in raw_items]
+        table_name = cls._meta.table_name
+        dynamo_keys = ops.prepare_batch_get(cls, keys)
+        with handle_dynamo_errors(table_name=table_name):
+            items = batch_get_with_retry(cls._get_client(), table_name, dynamo_keys)
+        return ops.parse_batch_get(cls, items)
 
     @classmethod
     def batch_save(cls: type[T], items: list[T]) -> None:
@@ -259,23 +193,10 @@ class DynamoModel(BaseModel, metaclass=DynamoMeta):
         """
         from .batch import batch_write_with_retry
 
-        client = cls._get_client()
-        config = cls._meta
-
-        requests: list[dict[str, Any]] = []
-        for item in items:
-            data = item.model_dump(mode="python", exclude_none=True)
-            convert_ttl_fields(data, config)
-            dynamo_item = cls._serializer.to_dynamo(data)
-            requests.append({"PutRequest": {"Item": dynamo_item}})
-
-        logger.info(
-            "Batch save",
-            extra={"table": config.table_name, "item_count": len(items), "operation": "batch_save"},
-        )
-
-        with handle_dynamo_errors(table_name=config.table_name):
-            batch_write_with_retry(client, config.table_name, requests)
+        table_name = cls._meta.table_name
+        requests = ops.prepare_batch_save(cls, items)
+        with handle_dynamo_errors(table_name=table_name):
+            batch_write_with_retry(cls._get_client(), table_name, requests)
 
     @classmethod
     def batch_delete(cls, keys: list[dict[str, Any]]) -> None:
@@ -291,25 +212,10 @@ class DynamoModel(BaseModel, metaclass=DynamoMeta):
         """
         from .batch import batch_write_with_retry
 
-        client = cls._get_client()
-        config = cls._meta
-
-        requests: list[dict[str, Any]] = []
-        for key in keys:
-            dynamo_key = cls._serializer.to_dynamo(key)
-            requests.append({"DeleteRequest": {"Key": dynamo_key}})
-
-        logger.info(
-            "Batch delete",
-            extra={
-                "table": config.table_name,
-                "key_count": len(keys),
-                "operation": "batch_delete",
-            },
-        )
-
-        with handle_dynamo_errors(table_name=config.table_name):
-            batch_write_with_retry(client, config.table_name, requests)
+        table_name = cls._meta.table_name
+        requests = ops.prepare_batch_delete(cls, keys)
+        with handle_dynamo_errors(table_name=table_name):
+            batch_write_with_retry(cls._get_client(), table_name, requests)
 
     @classmethod
     def batch_writer(cls: type[T]) -> "BatchWriter":
@@ -372,48 +278,10 @@ class DynamoModel(BaseModel, metaclass=DynamoMeta):
             pk: Partition key value (any serializable type: str, int, UUID, etc.)
             sk: Sort key value (optional, any serializable type)
         """
-        config = cls._meta
-
-        # 1. Construct the Key dictionary
-        key_dict = {config.pk_name: pk}
-        if sk and config.sk_name:
-            key_dict[config.sk_name] = sk
-
-        # 2. Serialize key to Dynamo format (e.g. {'email': {'S': '...'}})
-        dynamo_key = cls._serializer.to_dynamo(key_dict)
-
-        # 3. Perform the fetch
-        client = cls._get_client()
-
-        logger.debug(
-            "Fetching item",
-            extra={
-                "table": config.table_name,
-                "key_hash": redact_key(key_dict),
-                "operation": "get",
-            },
-        )
-
-        with handle_dynamo_errors(table_name=config.table_name):
-            response = client.get_item(TableName=config.table_name, Key=dynamo_key)
-
-        if "Item" in response:
-            logger.info(
-                "Item found",
-                extra={"table": config.table_name, "operation": "get", "pk_hash": redact_key(pk)},
-            )
-        else:
-            logger.info(
-                "Item not found",
-                extra={"table": config.table_name, "operation": "get", "pk_hash": redact_key(pk)},
-            )
-
-        if "Item" not in response:
-            return None
-
-        # 4. Deserialize Dynamo JSON -> Python Dict -> Pydantic Model
-        raw_data = cls._serializer.from_dynamo(response["Item"])
-        return cls._deserialize_item(raw_data)
+        kwargs = ops.prepare_get(cls, pk, sk)
+        with handle_dynamo_errors(table_name=cls._meta.table_name):
+            response = cls._get_client().get_item(**kwargs)
+        return ops.parse_get(cls, pk, response)
 
     @classmethod
     def delete(cls, pk: Any, sk: Any | None = None, condition: "Condition | None" = None) -> None:
@@ -437,56 +305,10 @@ class DynamoModel(BaseModel, metaclass=DynamoMeta):
             from dynantic import Attr
             User.delete("mario@test.com", condition=Attr("version") == 3)
         """
-        config = cls._meta
-        client = cls._get_client()
-
-        # 1. Construct Key
-        key_dict = {config.pk_name: pk}
-        if sk and config.sk_name:
-            key_dict[config.sk_name] = sk
-
-        # 2. Serialize
-        dynamo_key = cls._serializer.to_dynamo(key_dict)
-
-        # 3. Build request kwargs
-        kwargs: dict[str, Any] = {
-            "TableName": config.table_name,
-            "Key": dynamo_key,
-        }
-
-        # 4. Add condition expression if provided
-        if condition is not None:
-            from .conditions import compile_condition
-
-            condition_params = compile_condition(condition, cls._serializer)
-            kwargs.update(condition_params)
-
-        # 5. Delete
-        logger.info(
-            "Deleting item",
-            extra={
-                "table": config.table_name,
-                "operation": "delete",
-                "key_hash": redact_key(key_dict),
-                "has_condition": condition is not None,
-            },
-        )
-
-        if condition is not None:
-            logger.debug(
-                "Delete condition details",
-                extra={
-                    "table": config.table_name,
-                    "operation": "delete",
-                    "condition_expression": kwargs.get("ConditionExpression"),
-                },
-            )
-
-        with handle_dynamo_errors(table_name=config.table_name):
-            client.delete_item(**kwargs)
-            logger.info(
-                "Delete successful", extra={"table": config.table_name, "operation": "delete"}
-            )
+        kwargs = ops.prepare_delete(cls, pk, sk, condition)
+        with handle_dynamo_errors(table_name=cls._meta.table_name):
+            cls._get_client().delete_item(**kwargs)
+        ops.log_success(cls, "delete")
 
     def delete_item(self, condition: "Condition | None" = None) -> None:
         """
@@ -602,57 +424,10 @@ class DynamoModel(BaseModel, metaclass=DynamoMeta):
             # Optimistic locking
             user.save(condition=Attr("version") == old_version)
         """
-        config = self._meta
-
-        # 1. Dump Pydantic model to dict (preserving types like Sets for serializer)
-        data = self.model_dump(mode="python", exclude_none=True)
-
-        # 1b. Convert TTL field to epoch seconds if present
-        convert_ttl_fields(data, config)
-
-        # 2. Convert to DynamoDB Format (handling Floats -> Decimals)
-        dynamo_item = self._serializer.to_dynamo(data)
-
-        # 3. Build request kwargs
-        kwargs: dict[str, Any] = {
-            "TableName": config.table_name,
-            "Item": dynamo_item,
-        }
-
-        # 4. Add condition expression if provided
-        if condition is not None:
-            from .conditions import compile_condition
-
-            condition_params = compile_condition(condition, self._serializer)
-            kwargs.update(condition_params)
-
-        # 5. Send to AWS
-        client = self._get_client()
-
-        pk_val = getattr(self, config.pk_name)
-        logger.info(
-            "Saving item",
-            extra={
-                "table": config.table_name,
-                "operation": "save",
-                "pk_hash": redact_key(pk_val),
-                "has_condition": condition is not None,
-            },
-        )
-
-        if condition is not None:
-            logger.debug(
-                "Save condition details",
-                extra={
-                    "table": config.table_name,
-                    "operation": "save",
-                    "condition_expression": kwargs.get("ConditionExpression"),
-                },
-            )
-
-        with handle_dynamo_errors(table_name=config.table_name):
-            client.put_item(**kwargs)
-            logger.info("Save successful", extra={"table": config.table_name, "operation": "save"})
+        kwargs = ops.prepare_save(self, condition)
+        with handle_dynamo_errors(table_name=self._meta.table_name):
+            self._get_client().put_item(**kwargs)
+        ops.log_success(type(self), "save")
 
     @classmethod
     def query(cls: type[T], pk_val: Any) -> DynamoQueryBuilder[T]:

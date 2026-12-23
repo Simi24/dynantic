@@ -17,12 +17,14 @@ if TYPE_CHECKING:
     from .model import DynamoModel
     from .pagination import PageResult
 
+from .async_builder import AsyncBuilderMixin
+from .client import current_client, get_client
 from .exceptions import handle_dynamo_errors
 
 T = TypeVar("T", bound="DynamoModel")
 
 
-class BaseBuilder(Iterable[T]):
+class BaseBuilder(AsyncBuilderMixin[T], Iterable[T]):
     """
     Shared base for DynamoQueryBuilder and DynamoScanBuilder.
 
@@ -32,9 +34,11 @@ class BaseBuilder(Iterable[T]):
     """
 
     def __init__(self, model_cls: type[T], index_name: str | None = None) -> None:
+        super().__init__()
         self.model_cls = model_cls
         self.config = model_cls._meta
-        self.client = model_cls._get_client()
+        # Captured now to honor using_client(); the default client is only created on sync use
+        self._client = current_client()
         self.serializer = model_cls._serializer
 
         self.limit_val: int | None = None
@@ -52,6 +56,10 @@ class BaseBuilder(Iterable[T]):
         # Auto-add discriminator filter for subclass operations
         if self.config.discriminator_value and self.config.discriminator_field:
             self._add_discriminator_filter()
+
+    @property
+    def client(self) -> Any:
+        return self._client if self._client is not None else get_client()
 
     def _add_discriminator_filter(self) -> None:
         """Adds a filter expression for the discriminator value."""
@@ -132,10 +140,7 @@ class BaseBuilder(Iterable[T]):
         (filters still consume Read Capacity Units for every scanned item).
         Honors any ``filter()`` and ``limit()`` already set on the builder.
         """
-        operation, kwargs = self._resolve_executable()
-        kwargs["Select"] = "COUNT"
-        kwargs.pop("ProjectionExpression", None)
-
+        operation, kwargs = self._prepare_count()
         total = 0
         with handle_dynamo_errors(table_name=self.config.table_name):
             paginator = self.client.get_paginator(operation)
@@ -159,12 +164,7 @@ class BaseBuilder(Iterable[T]):
         Usage:
             rows = User.query("tenant#1").values("email", "status")
         """
-        if not fields:
-            raise ValueError("values() requires at least one field")
-
-        field_names = [self._resolve_field_name(f) for f in fields]
-        operation, kwargs = self._resolve_executable()
-        self._apply_projection(field_names, kwargs)
+        operation, kwargs = self._prepare_values(fields)
         return list(self._paginate_raw(operation, kwargs))
 
     def values_list(self, field: Any) -> list[Any]:
@@ -180,6 +180,26 @@ class BaseBuilder(Iterable[T]):
         return [row.get(name) for row in self.values(field)]
 
     # ── Helpers ────────────────────────────────────────────────────
+
+    def _prepare_count(self) -> tuple[str, dict[str, Any]]:
+        operation, kwargs = self._resolve_executable()
+        kwargs["Select"] = "COUNT"
+        return operation, kwargs
+
+    def _prepare_values(self, fields: tuple[Any, ...]) -> tuple[str, dict[str, Any]]:
+        if not fields:
+            raise ValueError("values() requires at least one field")
+
+        operation, kwargs = self._resolve_executable()
+        self._apply_projection([self._resolve_field_name(f) for f in fields], kwargs)
+        return operation, kwargs
+
+    def _prepare_page(self, start_key: dict[str, Any] | None) -> tuple[str, dict[str, Any]]:
+        operation, kwargs = self._resolve_executable()
+        if start_key:
+            kwargs["ExclusiveStartKey"] = self.serializer.to_dynamo(start_key)
+        self._log_page(has_cursor=start_key is not None)
+        return operation, kwargs
 
     @staticmethod
     def _resolve_field_name(field: Any) -> str:
@@ -280,29 +300,12 @@ class BaseBuilder(Iterable[T]):
             operation: "query" or "scan"
             kwargs: Full kwargs dict for the boto3 operation
         """
-        with handle_dynamo_errors(table_name=self.config.table_name):
-            paginator = self.client.get_paginator(operation)
-            count = 0
-            for page in paginator.paginate(**kwargs):
-                for item in page["Items"]:
-                    raw_data = self.serializer.from_dynamo(item)
-                    yield self.model_cls._deserialize_item(raw_data)
-                    count += 1
-                    if self.limit_val and count >= self.limit_val:
-                        return
+        for raw_data in self._paginate_raw(operation, kwargs):
+            yield self.model_cls._deserialize_item(raw_data)
 
-    def _execute_page(self, operation: str, kwargs: dict[str, Any]) -> PageResult[T]:
-        """
-        Executes a single-page operation and returns a PageResult.
-
-        Args:
-            operation: "query" or "scan"
-            kwargs: Full kwargs dict for the boto3 operation
-        """
+    def _parse_page(self, response: dict[str, Any]) -> PageResult[T]:
+        """Converts a single query/scan response into a PageResult."""
         from .pagination import PageResult
-
-        with handle_dynamo_errors(table_name=self.config.table_name):
-            response = getattr(self.client, operation)(**kwargs)
 
         items = [
             self.model_cls._deserialize_item(self.serializer.from_dynamo(item))
@@ -313,6 +316,15 @@ class BaseBuilder(Iterable[T]):
         cursor = self.serializer.from_dynamo(raw_key) if raw_key else None
 
         return PageResult(items=items, last_evaluated_key=cursor, count=len(items))
+
+    def _execute_page(self, start_key: dict[str, Any] | None) -> PageResult[T]:
+        operation, kwargs = self._prepare_page(start_key)
+        with handle_dynamo_errors(table_name=self.config.table_name):
+            response = getattr(self.client, operation)(**kwargs)
+        return self._parse_page(response)
+
+    def _log_page(self, has_cursor: bool) -> None:
+        raise NotImplementedError
 
     def _resolve_executable(self) -> tuple[str, dict[str, Any]]:
         """Returns the (operation_name, kwargs) pair for terminal execution."""

@@ -29,6 +29,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+async = [
+    "aiobotocore>=2.13.0",
+]
 dev = [
     "pytest>=8.0.0",
     "pytest-cov>=4.1.0",
@@ -47,6 +50,7 @@ packages = ["dynantic"]
 
 [dependency-groups]
 dev = [
+    "aiobotocore>=2.13.0",
     "pytest",
     "pytest-cov",
     "ruff",
@@ -66,7 +70,7 @@ disallow_untyped_defs = true
 ignore_missing_imports = false
 
 [[tool.mypy.overrides]]
-module = ["boto3.*", "botocore.*"]
+module = ["aiobotocore.*", "boto3.*", "botocore.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

@@ -22,6 +22,8 @@ from pydantic import ValidationError
 from pydantic.type_adapter import TypeAdapter
 
 from ._logging import logger, redact_key
+from ._operations import build_key, log_success
+from .async_client import get_async_client
 from .conditions import Attr, DynCondition, compile_condition
 from .exceptions import handle_dynamo_errors
 
@@ -421,55 +423,54 @@ class UpdateBuilder:
             ConditionalCheckFailedError: If the condition expression is not satisfied.
             ValueError: If no update actions have been specified.
         """
-        # Build Key
-        key_dict = {self.model_cls._meta.pk_name: self.pk}
-        if self.sk and self.model_cls._meta.sk_name:
-            key_dict[self.model_cls._meta.sk_name] = self.sk
+        params = self._prepare()
+        with handle_dynamo_errors(table_name=self.model_cls._meta.table_name):
+            response = self.model_cls._get_client().update_item(**params)
+        return self._parse(response)
 
-        dynamo_key = self.model_cls._serializer.to_dynamo(key_dict)
+    async def aexecute(self) -> Any:
+        """Async version of ``execute()``."""
+        client = get_async_client()
+        params = self._prepare()
+        with handle_dynamo_errors(table_name=self.model_cls._meta.table_name):
+            response = await client.update_item(**params)
+        return self._parse(response)
+
+    def _prepare(self) -> dict[str, Any]:
+        """Builds the full kwargs dict for a DynamoDB update."""
+        table_name = self.model_cls._meta.table_name
+        key = build_key(self.model_cls, self.pk, self.sk)
 
         params = self._compile()
-        params["TableName"] = self.model_cls._meta.table_name
-        params["Key"] = dynamo_key
+        params["TableName"] = table_name
+        params["Key"] = self.model_cls._serializer.to_dynamo(key)
         params["ReturnValues"] = self._return_values
-
-        client = self.model_cls._get_client()
-
-        # We need to handle known dynamo errors?
-        # The base.py usually uses a context manager.
-        # But we are in a different module.
-        # We should import handle_dynamo_errors from exceptions
 
         logger.info(
             "Executing atomic update",
             extra={
-                "table": self.model_cls._meta.table_name,
-                "key_hash": redact_key(key_dict),
+                "table": table_name,
+                "key_hash": redact_key(key),
                 "operation": "update",
                 "action_count": len(self.actions),
                 "has_condition": self._condition is not None,
             },
         )
-
         if self._condition:
             logger.debug(
                 "Update condition details",
                 extra={
-                    "table": self.model_cls._meta.table_name,
+                    "table": table_name,
                     "operation": "update",
                     "condition_expression": params.get("ConditionExpression"),
                 },
             )
+        return params
 
-        with handle_dynamo_errors(table_name=self.model_cls._meta.table_name):
-            response = client.update_item(**params)
-            logger.info(
-                "Update successful",
-                extra={"table": self.model_cls._meta.table_name, "operation": "update"},
-            )
-
+    def _parse(self, response: dict[str, Any]) -> Any:
+        """Returns the updated model for ``ALL_NEW``, the raw response otherwise."""
+        log_success(self.model_cls, "update")
         if self._return_values == "ALL_NEW" and "Attributes" in response:
             raw_data = self.model_cls._serializer.from_dynamo(response["Attributes"])
             return self.model_cls._deserialize_item(raw_data)
-
         return response

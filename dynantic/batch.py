@@ -8,9 +8,11 @@ context manager with auto-flush at the DynamoDB 25-item limit.
 from __future__ import annotations
 
 import time
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
 from ._logging import logger
+from .config import ModelOptions, convert_ttl_fields
 from .exceptions import handle_dynamo_errors
 
 if TYPE_CHECKING:
@@ -49,24 +51,14 @@ class BatchWriter:
 
     def save(self, item: DynamoModel) -> None:
         """Add a PutItem request to the batch."""
-        data = item.model_dump(mode="python", exclude_none=True)
-
-        # Handle TTL conversion
-        from .config import convert_ttl_fields
-
-        convert_ttl_fields(data, item._meta)
-
-        dynamo_item = self._serializer.to_dynamo(data)
-        self._buffer.append({"PutRequest": {"Item": dynamo_item}})
-
-        if len(self._buffer) >= BATCH_WRITE_LIMIT:
-            self._flush()
+        self._add(build_put_request(item, item._meta, self._serializer))
 
     def delete(self, **key_values: Any) -> None:
         """Add a DeleteItem request to the batch."""
-        dynamo_key = self._serializer.to_dynamo(key_values)
-        self._buffer.append({"DeleteRequest": {"Key": dynamo_key}})
+        self._add(build_delete_request(key_values, self._serializer))
 
+    def _add(self, request: dict[str, Any]) -> None:
+        self._buffer.append(request)
         if len(self._buffer) >= BATCH_WRITE_LIMIT:
             self._flush()
 
@@ -86,83 +78,94 @@ class BatchWriter:
             self._flush()
 
 
-# ── Internal helpers ───────────────────────────────────────────────
+# ── I/O-free helpers (shared with the async API) ──────────────────
+
+
+def build_put_request(
+    item: DynamoModel, config: ModelOptions, serializer: DynamoSerializer
+) -> dict[str, Any]:
+    data = item.model_dump(mode="python", exclude_none=True)
+    convert_ttl_fields(data, config)
+    return {"PutRequest": {"Item": serializer.to_dynamo(data)}}
+
+
+def build_delete_request(key: dict[str, Any], serializer: DynamoSerializer) -> dict[str, Any]:
+    return {"DeleteRequest": {"Key": serializer.to_dynamo(key)}}
+
+
+def chunked(entries: list[dict[str, Any]], size: int) -> Iterator[list[dict[str, Any]]]:
+    for i in range(0, len(entries), size):
+        yield entries[i : i + size]
+
+
+def retry_delay(attempt: int) -> float:
+    return float(BASE_BACKOFF * (2**attempt))
+
+
+def unprocessed_writes(
+    response: dict[str, Any], table_name: str, attempt: int
+) -> list[dict[str, Any]]:
+    """Returns the write requests DynamoDB did not process, logging the upcoming retry."""
+    pending: list[dict[str, Any]] = response.get("UnprocessedItems", {}).get(table_name, [])
+    if pending:
+        _log_retry("Retrying unprocessed batch write items", table_name, len(pending), attempt)
+    return pending
+
+
+def unprocessed_keys(
+    response: dict[str, Any], table_name: str, attempt: int
+) -> list[dict[str, Any]]:
+    """Returns the keys DynamoDB did not process, logging the upcoming retry."""
+    entry = response.get("UnprocessedKeys", {}).get(table_name, {})
+    pending: list[dict[str, Any]] = entry.get("Keys", [])
+    if pending:
+        _log_retry("Retrying unprocessed batch get keys", table_name, len(pending), attempt)
+    return pending
+
+
+def _log_retry(message: str, table_name: str, count: int, attempt: int) -> None:
+    logger.debug(
+        message,
+        extra={"table": table_name, "unprocessed_count": count, "attempt": attempt + 1},
+    )
+
+
+# ── Sync execution ─────────────────────────────────────────────────
 
 
 def batch_write_with_retry(client: Any, table_name: str, requests: list[dict[str, Any]]) -> None:
     """Execute batch_write_item with chunking and exponential backoff."""
-    for i in range(0, len(requests), BATCH_WRITE_LIMIT):
-        chunk = requests[i : i + BATCH_WRITE_LIMIT]
-        _execute_batch_write_chunk(client, table_name, chunk)
-
-
-def _execute_batch_write_chunk(client: Any, table_name: str, chunk: list[dict[str, Any]]) -> None:
-    """Execute a single chunk with retry for unprocessed items."""
-    unprocessed = chunk
-    for attempt in range(MAX_RETRIES):
-        response = client.batch_write_item(RequestItems={table_name: unprocessed})
-        unprocessed_items = response.get("UnprocessedItems", {}).get(table_name, [])
-        if not unprocessed_items:
-            return
-        unprocessed = unprocessed_items
-
-        logger.debug(
-            "Retrying unprocessed batch write items",
-            extra={
-                "table": table_name,
-                "unprocessed_count": len(unprocessed),
-                "attempt": attempt + 1,
-            },
-        )
-        time.sleep(BASE_BACKOFF * (2**attempt))
-
-    raise RuntimeError(
-        f"Failed to write {len(unprocessed)} items to '{table_name}' after {MAX_RETRIES} retries"
-    )
+    for chunk in chunked(requests, BATCH_WRITE_LIMIT):
+        pending = chunk
+        for attempt in range(MAX_RETRIES):
+            response = client.batch_write_item(RequestItems={table_name: pending})
+            pending = unprocessed_writes(response, table_name, attempt)
+            if not pending:
+                break
+            time.sleep(retry_delay(attempt))
+        else:
+            raise RuntimeError(
+                f"Failed to write {len(pending)} items to '{table_name}' "
+                f"after {MAX_RETRIES} retries"
+            )
 
 
 def batch_get_with_retry(
     client: Any, table_name: str, keys: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """Execute batch_get_item with chunking and exponential backoff."""
-    all_items: list[dict[str, Any]] = []
-
-    for i in range(0, len(keys), BATCH_GET_LIMIT):
-        chunk = keys[i : i + BATCH_GET_LIMIT]
-        items = _execute_batch_get_chunk(client, table_name, chunk)
-        all_items.extend(items)
-
-    return all_items
-
-
-def _execute_batch_get_chunk(
-    client: Any, table_name: str, chunk: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
-    """Execute a single chunk of batch_get_item with retry."""
-    all_items: list[dict[str, Any]] = []
-    unprocessed_keys = chunk
-
-    for attempt in range(MAX_RETRIES):
-        response = client.batch_get_item(RequestItems={table_name: {"Keys": unprocessed_keys}})
-        items = response.get("Responses", {}).get(table_name, [])
-        all_items.extend(items)
-
-        unprocessed = response.get("UnprocessedKeys", {}).get(table_name, {})
-        unprocessed_keys = unprocessed.get("Keys", [])
-        if not unprocessed_keys:
-            return all_items
-
-        logger.debug(
-            "Retrying unprocessed batch get keys",
-            extra={
-                "table": table_name,
-                "unprocessed_count": len(unprocessed_keys),
-                "attempt": attempt + 1,
-            },
-        )
-        time.sleep(BASE_BACKOFF * (2**attempt))
-
-    raise RuntimeError(
-        f"Failed to get {len(unprocessed_keys)} keys from "
-        f"'{table_name}' after {MAX_RETRIES} retries"
-    )
+    items: list[dict[str, Any]] = []
+    for chunk in chunked(keys, BATCH_GET_LIMIT):
+        pending = chunk
+        for attempt in range(MAX_RETRIES):
+            response = client.batch_get_item(RequestItems={table_name: {"Keys": pending}})
+            items.extend(response.get("Responses", {}).get(table_name, []))
+            pending = unprocessed_keys(response, table_name, attempt)
+            if not pending:
+                break
+            time.sleep(retry_delay(attempt))
+        else:
+            raise RuntimeError(
+                f"Failed to get {len(pending)} keys from '{table_name}' after {MAX_RETRIES} retries"
+            )
+    return items

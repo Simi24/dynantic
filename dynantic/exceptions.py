@@ -147,6 +147,16 @@ def handle_dynamo_errors(table_name: str | None = None) -> Generator[None, None,
         ) from e
 
 
+class AsyncClientNotConfiguredError(DynanticError):
+    """Raised when an async operation runs without a registered async client."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "No async client configured. Open one with create_async_client() and register it "
+            "with set_async_client() or using_async_client()."
+        )
+
+
 class DynamoSerializationError(DynanticError):
     """Raised when serialization to DynamoDB format fails (e.g. unsupported type)."""
 

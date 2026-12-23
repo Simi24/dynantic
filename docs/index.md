@@ -16,7 +16,7 @@
 
 ---
 
-Dynantic is a **synchronous-first** Python ORM for Amazon DynamoDB that combines Pydantic v2 validation with an elegant query DSL.
+Dynantic is a Python ORM for Amazon DynamoDB, with sync and [async](guide/async.md) APIs, that combines Pydantic v2 validation with an elegant query DSL.
 
 ## Features
 

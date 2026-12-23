@@ -91,7 +91,7 @@ Use structured key prefixes for clean access patterns:
 
 ## FastAPI Integration
 
-Dynantic is synchronous. For FastAPI, either use sync endpoints or wrap calls with `asyncio.to_thread()`.
+For FastAPI, use sync endpoints, or `async def` endpoints with the `a`-prefixed methods (`dynantic[async]`).
 
 ### Sync Endpoints (Simplest)
 
@@ -125,11 +125,9 @@ def get_user(email: str):
 ### Async Endpoints
 
 ```python
-import asyncio
-
 @router.get("/{email}", response_model=UserResponse)
 async def get_user(email: str):
-    user = await asyncio.to_thread(User.get, email)
+    user = await User.aget(email)
     if not user:
         raise HTTPException(404, "User not found")
     return user

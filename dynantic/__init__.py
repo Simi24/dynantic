@@ -1,5 +1,7 @@
+from .async_client import create_async_client, set_async_client, using_async_client
 from .conditions import Attr, Condition
 from .exceptions import (
+    AsyncClientNotConfiguredError,
     ConditionalCheckFailedError,
     DynanticError,
     ItemCollectionSizeLimitError,
@@ -25,6 +27,10 @@ __all__ = [
     "Discriminator",
     "TTL",
     "PageResult",
+    # Async client
+    "create_async_client",
+    "set_async_client",
+    "using_async_client",
     # Updates
     "UpdateBuilder",
     "Set",
@@ -43,6 +49,7 @@ __all__ = [
     "Condition",  # Type alias for type hints
     # Exceptions
     "DynanticError",
+    "AsyncClientNotConfiguredError",
     "TableNotFoundError",
     "ItemNotFoundError",
     "ConditionalCheckFailedError",
