@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.5.0](https://github.com/Simi24/dynantic/compare/dynantic-v0.4.0...dynantic-v0.5.0) (2026-12-23)
+
+
+### Features
+
+* ✨ add native async API behind the dynantic[async] extra ([13bb3fc](https://github.com/Simi24/dynantic/commit/13bb3fcb88913e59d3e5bda92509cad29bd446d8))
+* add native async API (dynantic[async]) ([4378efc](https://github.com/Simi24/dynantic/commit/4378efc3f04912a812b057584306fcaff07844ff))
+
+
+### Bug Fixes
+
+* 🐛 send falsy sort keys such as 0 in get, delete and update ([13bb3fc](https://github.com/Simi24/dynantic/commit/13bb3fcb88913e59d3e5bda92509cad29bd446d8))
+
+
+### Documentation
+
+* link FoosRank as a production example ([#37](https://github.com/Simi24/dynantic/issues/37)) ([7916928](https://github.com/Simi24/dynantic/commit/791692876235d65616c7c93e979a039328c418a6))
+
+
+### Tests
+
+* ✅ run integration tests on AWS Emulator instead of LocalStack ([9b3bc35](https://github.com/Simi24/dynantic/commit/9b3bc359794ffe199dc71697da903b120dcc3f4c))
+
 ## [0.4.0](https://github.com/Simi24/dynantic/compare/dynantic-v0.3.1...dynantic-v0.4.0) (2026-06-15)
 
 
