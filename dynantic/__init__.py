@@ -18,6 +18,8 @@ from .pagination import PageResult
 from .transactions import TransactConditionCheck, TransactDelete, TransactGet, TransactPut
 from .updates import Add, Append, Delete, Remove, Set, SetIfNotExists, UpdateBuilder
 
+__version__ = "0.5.0"  # x-release-please-version
+
 __all__ = [
     "DynamoModel",
     "Key",
