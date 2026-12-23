@@ -28,6 +28,7 @@ dynantic/
 ├── async_model.py       # a-prefixed DynamoModel operations (aget, asave, ...)
 ├── async_builder.py     # Async terminals for query/scan (aall, apage, async for)
 ├── async_batch.py       # Async batch helpers and AsyncBatchWriter
+├── retry.py             # BatchRetryPolicy (attempts, backoff, jitter)
 ├── serializer.py        # Type conversion middleware
 └── exceptions.py        # Custom exception types
 ```

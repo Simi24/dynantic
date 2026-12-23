@@ -11,6 +11,7 @@ from .async_batch import AsyncBatchWriter, abatch_get_with_retry, abatch_write_w
 from .async_client import get_async_client, set_async_client, using_async_client
 from .conditions import Attr
 from .exceptions import handle_dynamo_errors
+from .retry import DEFAULT_BATCH_RETRY, BatchRetryPolicy
 from .transactions import TransactPut
 
 if TYPE_CHECKING:
@@ -97,37 +98,43 @@ class AsyncModelMixin:
     # ── Batch Operations ───────────────────────────────────────────
 
     @classmethod
-    async def abatch_get(cls: type[A], keys: list[dict[str, Any]]) -> list[A]:
+    async def abatch_get(
+        cls: type[A], keys: list[dict[str, Any]], retry: BatchRetryPolicy = DEFAULT_BATCH_RETRY
+    ) -> list[A]:
         """Async version of ``batch_get()``."""
         model_cls = cast("type[DynamoModel]", cls)
         client = get_async_client()
         dynamo_keys = ops.prepare_batch_get(model_cls, keys)
         with handle_dynamo_errors(table_name=cls._meta.table_name):
-            items = await abatch_get_with_retry(client, cls._meta.table_name, dynamo_keys)
+            items = await abatch_get_with_retry(client, cls._meta.table_name, dynamo_keys, retry)
         return cast("list[A]", ops.parse_batch_get(model_cls, items))
 
     @classmethod
-    async def abatch_save(cls: type[A], items: list[A]) -> None:
+    async def abatch_save(
+        cls: type[A], items: list[A], retry: BatchRetryPolicy = DEFAULT_BATCH_RETRY
+    ) -> None:
         """Async version of ``batch_save()``."""
         client = get_async_client()
         requests = ops.prepare_batch_save(
             cast("type[DynamoModel]", cls), cast("list[DynamoModel]", items)
         )
         with handle_dynamo_errors(table_name=cls._meta.table_name):
-            await abatch_write_with_retry(client, cls._meta.table_name, requests)
+            await abatch_write_with_retry(client, cls._meta.table_name, requests, retry)
 
     @classmethod
-    async def abatch_delete(cls, keys: list[dict[str, Any]]) -> None:
+    async def abatch_delete(
+        cls, keys: list[dict[str, Any]], retry: BatchRetryPolicy = DEFAULT_BATCH_RETRY
+    ) -> None:
         """Async version of ``batch_delete()``."""
         client = get_async_client()
         requests = ops.prepare_batch_delete(cast("type[DynamoModel]", cls), keys)
         with handle_dynamo_errors(table_name=cls._meta.table_name):
-            await abatch_write_with_retry(client, cls._meta.table_name, requests)
+            await abatch_write_with_retry(client, cls._meta.table_name, requests, retry)
 
     @classmethod
-    def abatch_writer(cls) -> AsyncBatchWriter:
+    def abatch_writer(cls, retry: BatchRetryPolicy = DEFAULT_BATCH_RETRY) -> AsyncBatchWriter:
         """Async version of ``batch_writer()``: use it with ``async with``."""
-        return AsyncBatchWriter(get_async_client(), cls._serializer, cls._meta.table_name)
+        return AsyncBatchWriter(get_async_client(), cls._serializer, cls._meta.table_name, retry)
 
     # ── Transaction Operations ─────────────────────────────────────
 

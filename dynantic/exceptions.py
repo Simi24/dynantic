@@ -147,6 +147,29 @@ def handle_dynamo_errors(table_name: str | None = None) -> Generator[None, None,
         ) from e
 
 
+class BatchRetryError(DynanticError, RuntimeError):
+    """
+    Raised when a batch operation gives up on items DynamoDB keeps leaving unprocessed,
+    usually because the table is throttled. Everything not listed here was processed.
+
+    Also a ``RuntimeError``, which is what was raised up to version 0.5.
+
+    Attributes:
+        unprocessed_items: Attributes of the items not saved
+        unprocessed_keys: Keys not deleted, or not read by ``batch_get``
+    """
+
+    def __init__(
+        self,
+        message: str,
+        unprocessed_items: list[dict[str, Any]] | None = None,
+        unprocessed_keys: list[dict[str, Any]] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.unprocessed_items = unprocessed_items or []
+        self.unprocessed_keys = unprocessed_keys or []
+
+
 class AsyncClientNotConfiguredError(DynanticError):
     """Raised when an async operation runs without a registered async client."""
 

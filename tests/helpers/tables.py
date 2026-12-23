@@ -32,6 +32,7 @@ class TableHelper:
         pk_type: str = "S",
         sk_name: str | None = None,
         sk_type: str = "S",
+        write_capacity: int | None = None,
     ) -> None:
         """
         Create a DynamoDB table with the specified schema.
@@ -42,6 +43,7 @@ class TableHelper:
             pk_type: Partition key attribute type (S, N, B)
             sk_name: Sort key attribute name (optional)
             sk_type: Sort key attribute type (S, N, B)
+            write_capacity: Provisioned write capacity units (on-demand if omitted)
         """
         key_schema = [{"AttributeName": pk_name, "KeyType": "HASH"}]
         attr_defs = [{"AttributeName": pk_name, "AttributeType": pk_type}]
@@ -50,12 +52,21 @@ class TableHelper:
             key_schema.append({"AttributeName": sk_name, "KeyType": "RANGE"})
             attr_defs.append({"AttributeName": sk_name, "AttributeType": sk_type})
 
+        billing: dict[str, Any] = {"BillingMode": "PAY_PER_REQUEST"}
+        if write_capacity:
+            billing = {
+                "ProvisionedThroughput": {
+                    "ReadCapacityUnits": 100,
+                    "WriteCapacityUnits": write_capacity,
+                }
+            }
+
         try:
             self.client.create_table(
                 TableName=table_name,
                 KeySchema=key_schema,
                 AttributeDefinitions=attr_defs,
-                BillingMode="PAY_PER_REQUEST",
+                **billing,
             )  # type: ignore[arg-type]
 
             # Wait for table to be active

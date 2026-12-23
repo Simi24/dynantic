@@ -25,6 +25,7 @@ from .config import ModelOptions
 from .exceptions import handle_dynamo_errors
 from .metaclass import DynamoMeta
 from .query import DynamoQueryBuilder
+from .retry import DEFAULT_BATCH_RETRY, BatchRetryPolicy
 from .serializer import DynamoSerializer
 
 # Generic TypeVar to allow methods like .get() to return the correct subclass type (User)
@@ -157,16 +158,24 @@ class DynamoModel(BaseModel, AsyncModelMixin, metaclass=DynamoMeta):
     # ── Batch Operations ─────────────────────────────────────────────
 
     @classmethod
-    def batch_get(cls: type[T], keys: list[dict[str, Any]]) -> list[T]:
+    def batch_get(
+        cls: type[T],
+        keys: list[dict[str, Any]],
+        retry: BatchRetryPolicy = DEFAULT_BATCH_RETRY,
+    ) -> list[T]:
         """
         Fetches multiple items by their keys in a single batch request.
         Automatically chunks into groups of 100 and retries unprocessed keys.
 
         Args:
             keys: List of key dicts, e.g. [{"user_id": "u1"}, {"user_id": "u2"}]
+            retry: How to retry the items left unprocessed by DynamoDB
 
         Returns:
             List of model instances (order not guaranteed by DynamoDB)
+
+        Raises:
+            BatchRetryError: If some items are still unprocessed after the last attempt
 
         Usage:
             users = User.batch_get([{"user_id": "u1"}, {"user_id": "u2"}])
@@ -176,17 +185,23 @@ class DynamoModel(BaseModel, AsyncModelMixin, metaclass=DynamoMeta):
         table_name = cls._meta.table_name
         dynamo_keys = ops.prepare_batch_get(cls, keys)
         with handle_dynamo_errors(table_name=table_name):
-            items = batch_get_with_retry(cls._get_client(), table_name, dynamo_keys)
+            items = batch_get_with_retry(cls._get_client(), table_name, dynamo_keys, retry)
         return ops.parse_batch_get(cls, items)
 
     @classmethod
-    def batch_save(cls: type[T], items: list[T]) -> None:
+    def batch_save(
+        cls: type[T], items: list[T], retry: BatchRetryPolicy = DEFAULT_BATCH_RETRY
+    ) -> None:
         """
         Saves multiple items in a single batch request.
         Automatically chunks into groups of 25 and retries unprocessed items.
 
         Args:
             items: List of model instances to save
+            retry: How to retry the items left unprocessed by DynamoDB
+
+        Raises:
+            BatchRetryError: If some items are still unprocessed after the last attempt
 
         Usage:
             User.batch_save([user1, user2, user3])
@@ -196,16 +211,22 @@ class DynamoModel(BaseModel, AsyncModelMixin, metaclass=DynamoMeta):
         table_name = cls._meta.table_name
         requests = ops.prepare_batch_save(cls, items)
         with handle_dynamo_errors(table_name=table_name):
-            batch_write_with_retry(cls._get_client(), table_name, requests)
+            batch_write_with_retry(cls._get_client(), table_name, requests, retry)
 
     @classmethod
-    def batch_delete(cls, keys: list[dict[str, Any]]) -> None:
+    def batch_delete(
+        cls, keys: list[dict[str, Any]], retry: BatchRetryPolicy = DEFAULT_BATCH_RETRY
+    ) -> None:
         """
         Deletes multiple items by their keys in a single batch request.
         Automatically chunks into groups of 25 and retries unprocessed items.
 
         Args:
             keys: List of key dicts, e.g. [{"user_id": "u1"}, {"user_id": "u2"}]
+            retry: How to retry the items left unprocessed by DynamoDB
+
+        Raises:
+            BatchRetryError: If some items are still unprocessed after the last attempt
 
         Usage:
             User.batch_delete([{"user_id": "u1"}, {"user_id": "u2"}])
@@ -215,13 +236,16 @@ class DynamoModel(BaseModel, AsyncModelMixin, metaclass=DynamoMeta):
         table_name = cls._meta.table_name
         requests = ops.prepare_batch_delete(cls, keys)
         with handle_dynamo_errors(table_name=table_name):
-            batch_write_with_retry(cls._get_client(), table_name, requests)
+            batch_write_with_retry(cls._get_client(), table_name, requests, retry)
 
     @classmethod
-    def batch_writer(cls: type[T]) -> "BatchWriter":
+    def batch_writer(cls: type[T], retry: BatchRetryPolicy = DEFAULT_BATCH_RETRY) -> "BatchWriter":
         """
         Returns a context manager for mixed batch put/delete operations.
         Auto-flushes at 25 items and on exit.
+
+        Raises:
+            BatchRetryError: If some items are still unprocessed after the last attempt
 
         Usage:
             with User.batch_writer() as batch:
@@ -231,7 +255,7 @@ class DynamoModel(BaseModel, AsyncModelMixin, metaclass=DynamoMeta):
         """
         from .batch import BatchWriter
 
-        return BatchWriter(cls, cls._get_client(), cls._serializer, cls._meta.table_name)
+        return BatchWriter(cls, cls._get_client(), cls._serializer, cls._meta.table_name, retry)
 
     # ── Create (INSERT semantics) ────────────────────────────────
 

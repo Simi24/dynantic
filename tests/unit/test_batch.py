@@ -64,8 +64,9 @@ class TestBatchGet:
         assert len(results) == 2
         assert mock_client.batch_get_item.call_count == 2
 
-    def test_batch_get_raises_after_max_retries(self):
-        """batch_get raises RuntimeError when unprocessed keys persist after MAX_RETRIES."""
+    def test_batch_get_raises_after_max_retries(self, monkeypatch):
+        """batch_get raises RuntimeError when unprocessed keys persist after the last attempt."""
+        monkeypatch.setattr("dynantic.batch.time.sleep", MagicMock())
         mock_client = MagicMock()
         User.set_client(mock_client)
 
@@ -77,7 +78,7 @@ class TestBatchGet:
         with pytest.raises(RuntimeError, match="Failed to get"):
             User.batch_get([{"user_id": "u1"}])
 
-        assert mock_client.batch_get_item.call_count == 5
+        assert mock_client.batch_get_item.call_count == 10
 
 
 @pytest.mark.unit

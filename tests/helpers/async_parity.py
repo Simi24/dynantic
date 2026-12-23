@@ -95,7 +95,9 @@ def route_sync_api_through_async(client_kwargs: dict[str, Any]) -> Iterator[None
             patch.setattr(
                 DynamoModel,
                 "batch_writer",
-                classmethod(lambda cls: SyncBatchWriter(run, cls.abatch_writer())),
+                classmethod(
+                    lambda cls, **kwargs: SyncBatchWriter(run, cls.abatch_writer(**kwargs))
+                ),
             )
             yield
     finally:
