@@ -3,20 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+from itertools import count
 from typing import TYPE_CHECKING, Any
 
 from .batch import (
     BATCH_GET_LIMIT,
     BATCH_WRITE_LIMIT,
-    MAX_RETRIES,
     build_delete_request,
     build_put_request,
-    chunked,
-    retry_delay,
+    log_retry,
+    read_error,
     unprocessed_keys,
     unprocessed_writes,
+    write_error,
 )
-from .exceptions import handle_dynamo_errors
+from .exceptions import BatchRetryError, handle_dynamo_errors
+from .retry import DEFAULT_BATCH_RETRY, BatchRetryPolicy
 
 if TYPE_CHECKING:
     from .model import DynamoModel
@@ -35,10 +37,17 @@ class AsyncBatchWriter:
             await batch.delete(user_id="u3")
     """
 
-    def __init__(self, client: Any, serializer: DynamoSerializer, table_name: str) -> None:
+    def __init__(
+        self,
+        client: Any,
+        serializer: DynamoSerializer,
+        table_name: str,
+        retry: BatchRetryPolicy = DEFAULT_BATCH_RETRY,
+    ) -> None:
         self._client = client
         self._serializer = serializer
         self._table_name = table_name
+        self._retry = retry
         self._buffer: list[dict[str, Any]] = []
 
     async def save(self, item: DynamoModel) -> None:
@@ -58,8 +67,14 @@ class AsyncBatchWriter:
         if not self._buffer:
             return
 
-        with handle_dynamo_errors(table_name=self._table_name):
-            await abatch_write_with_retry(self._client, self._table_name, list(self._buffer))
+        try:
+            with handle_dynamo_errors(table_name=self._table_name):
+                await abatch_write_with_retry(
+                    self._client, self._table_name, list(self._buffer), self._retry
+                )
+        except BatchRetryError:
+            self._buffer.clear()  # the error now carries what was not written
+            raise
         self._buffer.clear()
 
     async def __aenter__(self) -> AsyncBatchWriter:
@@ -71,40 +86,43 @@ class AsyncBatchWriter:
 
 
 async def abatch_write_with_retry(
-    client: Any, table_name: str, requests: list[dict[str, Any]]
+    client: Any,
+    table_name: str,
+    requests: list[dict[str, Any]],
+    retry: BatchRetryPolicy = DEFAULT_BATCH_RETRY,
 ) -> None:
     """Execute batch_write_item with chunking and exponential backoff."""
-    for chunk in chunked(requests, BATCH_WRITE_LIMIT):
-        pending = chunk
-        for attempt in range(MAX_RETRIES):
+    for end in range(BATCH_WRITE_LIMIT, len(requests) + BATCH_WRITE_LIMIT, BATCH_WRITE_LIMIT):
+        pending = requests[end - BATCH_WRITE_LIMIT : end]
+        for attempt in count(1):
             response = await client.batch_write_item(RequestItems={table_name: pending})
-            pending = unprocessed_writes(response, table_name, attempt)
+            pending = unprocessed_writes(response, table_name)
             if not pending:
                 break
-            await asyncio.sleep(retry_delay(attempt))
-        else:
-            raise RuntimeError(
-                f"Failed to write {len(pending)} items to '{table_name}' "
-                f"after {MAX_RETRIES} retries"
-            )
+            if attempt >= retry.max_attempts:
+                raise write_error(table_name, pending + requests[end:], attempt)
+            log_retry(table_name, len(pending), attempt)
+            await asyncio.sleep(retry.delay(attempt))
 
 
 async def abatch_get_with_retry(
-    client: Any, table_name: str, keys: list[dict[str, Any]]
+    client: Any,
+    table_name: str,
+    keys: list[dict[str, Any]],
+    retry: BatchRetryPolicy = DEFAULT_BATCH_RETRY,
 ) -> list[dict[str, Any]]:
     """Execute batch_get_item with chunking and exponential backoff."""
     items: list[dict[str, Any]] = []
-    for chunk in chunked(keys, BATCH_GET_LIMIT):
-        pending = chunk
-        for attempt in range(MAX_RETRIES):
+    for end in range(BATCH_GET_LIMIT, len(keys) + BATCH_GET_LIMIT, BATCH_GET_LIMIT):
+        pending = keys[end - BATCH_GET_LIMIT : end]
+        for attempt in count(1):
             response = await client.batch_get_item(RequestItems={table_name: {"Keys": pending}})
             items.extend(response.get("Responses", {}).get(table_name, []))
-            pending = unprocessed_keys(response, table_name, attempt)
+            pending = unprocessed_keys(response, table_name)
             if not pending:
                 break
-            await asyncio.sleep(retry_delay(attempt))
-        else:
-            raise RuntimeError(
-                f"Failed to get {len(pending)} keys from '{table_name}' after {MAX_RETRIES} retries"
-            )
+            if attempt >= retry.max_attempts:
+                raise read_error(table_name, pending + keys[end:], attempt)
+            log_retry(table_name, len(pending), attempt)
+            await asyncio.sleep(retry.delay(attempt))
     return items

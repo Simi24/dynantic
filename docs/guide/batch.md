@@ -56,7 +56,35 @@ with User.batch_writer() as batch:
 
 ## Automatic Retry
 
-All batch operations include **exponential backoff retry** for unprocessed items (up to 5 retries). This handles DynamoDB throttling transparently — no manual retry logic needed.
+When a table is throttled, DynamoDB processes only part of a batch. Dynantic retries the rest with exponential backoff and jitter: by default 10 attempts for each chunk, over about 16 seconds at most.
+
+Pass a `BatchRetryPolicy` to change that. Every batch method accepts it, sync and async:
+
+```python
+from dynantic import BatchRetryPolicy
+
+# A background import on a table with little capacity: be patient
+User.batch_save(users, retry=BatchRetryPolicy(max_attempts=30))
+
+# An API endpoint: fail fast
+User.batch_get(keys, retry=BatchRetryPolicy(max_attempts=3))
+```
+
+If items are still unprocessed after the last attempt, `BatchRetryError` tells you which ones, including the chunks that were never sent, so you can resume later:
+
+```python
+from dynantic import BatchRetryError
+
+try:
+    User.batch_save(users)
+except BatchRetryError as e:
+    remaining = [User(**item) for item in e.unprocessed_items]
+```
+
+`unprocessed_keys` lists the keys that were not deleted or, for `batch_get`, not read. A failed `batch_get` does not return the items it had already read.
+
+!!! note "Fully throttled batches"
+    If DynamoDB rejects a whole request, boto3 retries it with its own policy and then `ProvisionedThroughputExceededError` is raised instead. That error does not list the remaining items.
 
 ## Chunk Sizes
 

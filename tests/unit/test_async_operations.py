@@ -1,13 +1,14 @@
 """Unit tests for the async API with a mocked client: it must mirror the sync one."""
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, call
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from botocore.exceptions import ClientError
 
 from dynantic import (
     Attr,
+    BatchRetryError,
     ConditionalCheckFailedError,
     DynamoModel,
     Key,
@@ -196,7 +197,7 @@ def test_batch_write_chunks_and_retries_only_unprocessed(client, sleep):
     sent = [c.kwargs["RequestItems"][TABLE] for c in client.batch_write_item.await_args_list]
     assert [len(requests) for requests in sent] == [25, 1, 5]
     assert sent[1] == [leftover]
-    sleep.assert_awaited_once_with(0.05)
+    sleep.assert_awaited_once()
 
 
 def test_batch_get_retries_and_merges(client, sleep):
@@ -206,14 +207,17 @@ def test_batch_get_retries_and_merges(client, sleep):
     ]
     scores = asyncio.run(Score.abatch_get([{"player": "p", "round": i} for i in (1, 2)]))
     assert [s.round for s in scores] == [1, 2]
-    assert sleep.await_args_list == [call(0.05)]
+    sleep.assert_awaited_once()
 
 
 def test_batch_gives_up_after_max_retries(client, sleep):
-    client.batch_write_item.return_value = {"UnprocessedItems": {TABLE: [{"x": 1}]}}
-    with pytest.raises(RuntimeError, match="Failed to write 1 items"):
+    request = {"DeleteRequest": {"Key": {"player": {"S": "p"}, "round": {"N": "1"}}}}
+    client.batch_write_item.return_value = {"UnprocessedItems": {TABLE: [request]}}
+    with pytest.raises(BatchRetryError, match="Failed to write 1 items") as exc_info:
         asyncio.run(Score.abatch_delete([{"player": "p", "round": 1}]))
-    assert client.batch_write_item.await_count == 5
+    assert exc_info.value.unprocessed_keys == [{"player": "p", "round": 1}]
+    assert client.batch_write_item.await_count == 10
+    assert sleep.await_count == 9
 
 
 def test_batch_writer_flushes_on_exit_but_not_on_error(client):

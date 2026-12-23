@@ -2,6 +2,7 @@ from .async_client import create_async_client, set_async_client, using_async_cli
 from .conditions import Attr, Condition
 from .exceptions import (
     AsyncClientNotConfiguredError,
+    BatchRetryError,
     ConditionalCheckFailedError,
     DynanticError,
     ItemCollectionSizeLimitError,
@@ -15,6 +16,7 @@ from .exceptions import (
 from .fields import TTL, Discriminator, GSIKey, GSISortKey, Key, SortKey
 from .model import DynamoModel
 from .pagination import PageResult
+from .retry import BatchRetryPolicy
 from .transactions import TransactConditionCheck, TransactDelete, TransactGet, TransactPut
 from .updates import Add, Append, Delete, Remove, Set, SetIfNotExists, UpdateBuilder
 
@@ -27,6 +29,8 @@ __all__ = [
     "Discriminator",
     "TTL",
     "PageResult",
+    # Batch
+    "BatchRetryPolicy",
     # Async client
     "create_async_client",
     "set_async_client",
@@ -50,6 +54,7 @@ __all__ = [
     # Exceptions
     "DynanticError",
     "AsyncClientNotConfiguredError",
+    "BatchRetryError",
     "TableNotFoundError",
     "ItemNotFoundError",
     "ConditionalCheckFailedError",
