@@ -1,8 +1,8 @@
 """
-Integration tests for conditional writes against LocalStack.
+Integration tests for conditional writes against AWS Emulator.
 
 These tests verify that conditional operations (save/delete) work correctly
-with real DynamoDB (LocalStack).
+with real DynamoDB (AWS Emulator).
 """
 
 import pytest

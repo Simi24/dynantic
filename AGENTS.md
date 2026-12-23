@@ -4,8 +4,8 @@ You are an expert Python developer working on 'Dynantic'.
 You must write production-ready code. Dynantic is a library for interacting with DynamoDB using Python so it must be fast and easy to use and the code must satisfy the needs of a production environment.
 Follow these rules strictly when debugging.
 Use uv to run commands.
-To run integration tests you first need to launch the localstack docker container.
-You can do this by running `docker compose up -d` in the root directory of the project.
+To run integration tests you first need to launch the AWS Emulator containers.
+You can do this by running `docker compose up -d --build --wait` in the root directory of the project.
 After every changes to the code you need to update the README.md file and the AGENTS.md file if something changed.
 
 ## 1. Code Structure & Architecture
@@ -23,6 +23,11 @@ dynantic/
 ├── scan.py              # Scan Builder pattern implementation
 ├── conditions.py        # Condition DSL for filters and conditional writes
 ├── updates.py           # Update Builder for atomic operations
+├── _operations.py       # I/O-free request building / response parsing (sync + async)
+├── async_client.py      # Async client registration and scoping
+├── async_model.py       # a-prefixed DynamoModel operations (aget, asave, ...)
+├── async_builder.py     # Async terminals for query/scan (aall, apage, async for)
+├── async_batch.py       # Async batch helpers and AsyncBatchWriter
 ├── serializer.py        # Type conversion middleware
 └── exceptions.py        # Custom exception types
 ```
@@ -140,46 +145,53 @@ user = User.get("test@example.com")
    - Runtime changes won't affect operations
 
 3. **DO NOT assume sync/async**
-   - Current implementation is synchronous (boto3)
-   - Comments indicate future async support (aioboto3)
+   - Every I/O operation exists twice: `get()` (boto3) and `aget()` (aiobotocore, `dynantic[async]`)
+   - Shared logic belongs in `_operations.py` or in `_prepare_*`/`_parse_*` methods: only the client call is duplicated
+   - When adding an operation, add both versions and register it in `tests/helpers/async_parity.py`
+   - Never create an async client implicitly: it is bound to one event loop
 
 4. **DO respect the Type System**
    - Methods use `TypeVar[T]` bound to `DynamoModel`
    - `.get()` returns `User`, not `DynamoModel`
 
 ## 2. Environment
-- We use **LocalStack** running via Docker Compose.
-- Service Name: `localstack`
-- Container Name: `dynantic_playground` (or usually accessible via service name).
+- We use **AWS Emulator** (https://github.com/aws/aws-emulator) running via Docker Compose, on `https://127.0.0.1:9297`.
+- Services: `emulator` (DynamoDB), `lambda` (FastAPI + Mangum on the real Lambda runtime).
+- Its credentials and CA certificate are in `.emulator/9297/`.
 
 ## 2. Debugging Protocol (Docker First)
 When you need to inspect the database state, tables, or items:
 ❌ **DO NOT** write Python scripts to inspect the DB.
-❌ **DO NOT** assume `aws` or `awslocal` is installed on the host machine.
+❌ **DO NOT** assume `aws` is installed on the host machine, nor inside the container.
 ❌ **DO NOT** try to enter an interactive shell (e.g., do not run `docker compose exec ... bash`).
 
-✅ **DO** execute commands directly inside the running LocalStack container using `docker compose exec`.
+✅ **DO** use the AWS CLI through `uvx`, pointed at the emulator. Set these variables first, or the CLI would call real AWS:
+
+```bash
+export AWS_ENDPOINT_URL=https://127.0.0.1:9297 AWS_DEFAULT_REGION=eu-west-1
+export AWS_SHARED_CREDENTIALS_FILE=.emulator/9297/emulator_credentials AWS_CA_BUNDLE=.emulator/9297/ca.pem
+```
 
 ### 🔌 Standard Debug Commands
-Execute these commands exactly as shown to inspect the DB state from inside the container:
+Execute these commands exactly as shown to inspect the DB state:
 
 **A. List all tables:**
 ```bash
-docker compose exec localstack awslocal dynamodb list-tables
+uvx --from awscli aws dynamodb list-tables
 ```
 
 **B. Check Table Schema:**
 ```bash
-docker compose exec localstack awslocal dynamodb describe-table --table-name playground_users
+uvx --from awscli aws dynamodb describe-table --table-name playground_users
 ```
 
 **C. Inspect Data (Dump Items):** This is the source of truth for checking serialization (Strings vs Numbers).
 ```bash
-docker compose exec localstack awslocal dynamodb scan --table-name playground_users
+uvx --from awscli aws dynamodb scan --table-name playground_users
 ```
 
 ### 3. Interpreting DynamoDB JSON
-Pay close attention to the raw format returned by awslocal:
+Pay close attention to the raw format returned by the CLI:
 
 - `{"S": "10"}` -> Saved as String (Watch out for this bug!)
 - `{"N": "10"}` -> Saved as Number (Correct for Integers/Floats)
@@ -196,4 +208,5 @@ After all changes you must create or update tests to cover the new functionality
 You can find tests in the `tests/` directory. And referring to TESTING.md for guidelines.
 
 - use uv run pytest to run tests with coverage
-- make sure that for running integration tests localstack is running
+- make sure that for running integration tests AWS Emulator is running
+- run the integration suite also with `DYNANTIC_TEST_ASYNC=1`, which routes every sync call through the async API

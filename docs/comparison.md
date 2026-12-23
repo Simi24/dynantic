@@ -12,13 +12,13 @@
 | TTL Support | Auto-convert | Yes | Manual |
 | Polymorphism | Yes | No | No |
 | Auto-UUID | Yes | No | No |
-| Async Support | No (use threadpool) | No | No (use aioboto3) |
+| Async Support | Yes (`dynantic[async]`) | No | No (use aioboto3) |
 | Maturity | Beta | Stable | AWS Official |
 
 ## When to Use Dynantic
 
 - You use **Pydantic** and want DynamoDB integration
-- You're building **Lambda functions** or sync applications
+- You're building **Lambda functions** or FastAPI services, sync or async
 - You want **IDE autocomplete** with Pydantic validation
 - You need **single-table design** with polymorphism
 - You value **developer experience** and clean DSL
@@ -37,15 +37,13 @@
 
 ## When to Use aioboto3
 
-- You need **native async/await** support
-- You're building async applications (aiohttp, FastAPI with async endpoints)
-- You're willing to manage async client lifecycle
+- You need async access to **AWS services other than DynamoDB**
+- You want full control over async requests, without models
 
 ## Limitations
 
 | Feature | Status | Notes |
 |---|---|---|
-| Async support | Not planned | Use `asyncio.to_thread()` or aioboto3 |
 | Streams | Not planned | Use AWS Lambda triggers |
 | PartiQL | Not planned | Use standard query API |
 | Auto-migrations | Not planned | Manage tables with IaC (Terraform, CDK) |

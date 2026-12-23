@@ -58,31 +58,38 @@ def delete_user(user_id: str) -> None:
     User.delete(user_id)
 ```
 
-## Async with Thread Pool
+## Async Endpoints
 
-Dynantic is **sync-first**. For async FastAPI endpoints, use `asyncio.to_thread()`:
+Install the [async extra](../guide/async.md) and open the client in the application lifespan:
 
 ```python
-import asyncio
-from fastapi import FastAPI
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
-app = FastAPI()
+from fastapi import FastAPI, HTTPException
+from dynantic import create_async_client, set_async_client
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async with create_async_client(region_name="eu-west-1") as client:
+        set_async_client(client)
+        try:
+            yield
+        finally:
+            set_async_client(None)
+
+app = FastAPI(lifespan=lifespan)
 
 @app.get("/users/{user_id}")
-async def get_user(user_id: str):
-    return await asyncio.to_thread(User.get, user_id)
-
-@app.post("/users")
-async def create_user(user_data: dict):
-    user = User(**user_data)
-    await asyncio.to_thread(user.save)
-    return user.model_dump()
+async def get_user(user_id: str) -> User:
+    user = await User.aget(user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    return user
 ```
 
-!!! info "Why not native async?"
-    1. **Cold start overhead** — async runtimes have higher initialization cost
-    2. **Lambda fit** — AWS Lambda is optimized for sync request/response
-    3. **Simplicity** — most DynamoDB operations don't benefit from concurrency
+!!! tip "Sync endpoints are fine too"
+    FastAPI runs `def` endpoints in a thread pool, so the sync API never blocks the event loop there. It is a good fit for Lambda, where each instance handles one request at a time. Never call the sync API directly from an `async def` endpoint.
 
 ## Paginated Responses
 

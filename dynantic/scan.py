@@ -78,17 +78,7 @@ class DynamoScanBuilder(BaseBuilder[T]):
         Uses a Paginator to automatically handle 'LastEvaluatedKey'.
         """
         kwargs = self._build_scan_kwargs()
-
-        logger.info(
-            "Starting scan iteration",
-            extra={
-                "table": self.config.table_name,
-                "index": self.index_name,
-                "has_filter": bool(self.filter_conditions or self.user_filter_condition),
-                "limit": self.limit_val,
-            },
-        )
-
+        self._log_iteration()
         yield from self._paginate_and_yield("scan", kwargs)
 
     def page(self, start_key: dict[str, Any] | None = None) -> PageResult[T]:
@@ -112,11 +102,20 @@ class DynamoScanBuilder(BaseBuilder[T]):
                     start_key=page1.last_evaluated_key
                 )
         """
-        kwargs = self._build_scan_kwargs()
+        return self._execute_page(start_key)
 
-        if start_key:
-            kwargs["ExclusiveStartKey"] = self.serializer.to_dynamo(start_key)
+    def _log_iteration(self) -> None:
+        logger.info(
+            "Starting scan iteration",
+            extra={
+                "table": self.config.table_name,
+                "index": self.index_name,
+                "has_filter": bool(self.filter_conditions or self.user_filter_condition),
+                "limit": self.limit_val,
+            },
+        )
 
+    def _log_page(self, has_cursor: bool) -> None:
         logger.info(
             "Executing scan page",
             extra={
@@ -124,8 +123,6 @@ class DynamoScanBuilder(BaseBuilder[T]):
                 "index": self.index_name,
                 "has_filter": bool(self.filter_conditions or self.user_filter_condition),
                 "limit": self.limit_val,
-                "has_cursor": start_key is not None,
+                "has_cursor": has_cursor,
             },
         )
-
-        return self._execute_page("scan", kwargs)

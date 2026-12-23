@@ -1,8 +1,8 @@
 """
-Integration tests for error handling and edge cases against LocalStack.
+Integration tests for error handling and edge cases against AWS Emulator.
 
 These tests verify that the library handles various error conditions and edge cases
-gracefully when working with real DynamoDB through LocalStack.
+gracefully when working with real DynamoDB through AWS Emulator.
 """
 
 import pytest
@@ -318,7 +318,7 @@ class TestCustomExceptionHandling:
     """Test that custom exceptions are properly raised instead of raw ClientError."""
 
     @pytest.fixture
-    def nonexistent_table_model(self, localstack_client):
+    def nonexistent_table_model(self, dynamodb_client):
         """Create a model pointing to a non-existent table."""
         from dynantic import DynamoModel, Key
 
@@ -329,7 +329,7 @@ class TestCustomExceptionHandling:
             email: str = Key()
             username: str
 
-        NonExistentModel.set_client(localstack_client)
+        NonExistentModel.set_client(dynamodb_client)
         return NonExistentModel
 
     def test_no_client_error_leakage_on_get(self, nonexistent_table_model):
@@ -347,7 +347,7 @@ class TestCustomExceptionHandling:
     ):
         """Test that save() never raises ClientError, only DynanticError subclasses."""
         # Create a user with invalid data that might cause DynamoDB errors
-        # This is harder to trigger in LocalStack, but we can test the wrapping
+        # This is harder to trigger in AWS Emulator, but we can test the wrapping
         user = integration_user_model(
             email="test@example.com",
             username="test",

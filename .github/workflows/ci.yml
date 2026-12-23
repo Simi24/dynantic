@@ -6,32 +6,23 @@ on:
     paths:
       - 'dynantic/**'
       - 'tests/**'
+      - 'docker/**'
+      - 'docker-compose.yaml'
+      - 'pyproject.toml'
   pull_request:
     branches: [ main, develop ]
     paths:
       - 'dynantic/**'
       - 'tests/**'
+      - 'docker/**'
+      - 'docker-compose.yaml'
+      - 'pyproject.toml'
 jobs:
   test:
     runs-on: ubuntu-latest
     strategy:
       matrix:
         python-version: ["3.10", "3.11", "3.12", "3.13"]
-
-    services:
-      localstack:
-        image: localstack/localstack:3.0
-        ports:
-          - 4566:4566
-        env:
-          SERVICES: dynamodb
-          DEBUG: 1
-          DOCKER_HOST: unix:///var/run/docker.sock
-        options: >-
-          --health-cmd "curl http://localhost:4566/_localstack/health"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
 
     steps:
     - uses: actions/checkout@v4
@@ -48,9 +39,9 @@ jobs:
       run: |
         uv sync --dev
 
-    - name: Wait for LocalStack to be ready
+    - name: Start AWS Emulator and the Lambda runtime
       run: |
-        timeout 120 bash -c 'until curl -f http://localhost:4566/_localstack/health; do sleep 5; done'
+        EMULATOR_UID=$(id -u) EMULATOR_GID=$(id -g) docker compose up -d --build --wait
 
     - name: Run unit tests
       run: |
@@ -59,8 +50,20 @@ jobs:
     - name: Run integration tests
       run: |
         uv run pytest tests/integration/ -v --tb=short -m integration
+
+    - name: Run integration tests through the async API
+      run: |
+        uv run pytest tests/integration/ -v --tb=short -m integration
       env:
-        LOCALSTACK_ENDPOINT: http://localhost:4566
+        DYNANTIC_TEST_ASYNC: "1"
+
+    - name: Run unit tests without the async extra
+      run: |
+        uv run --isolated --no-dev --with pytest pytest tests/unit/ --tb=short
+
+    - name: Show container logs
+      if: failure()
+      run: docker compose logs --no-color
 
     - name: Generate coverage report
       run: |

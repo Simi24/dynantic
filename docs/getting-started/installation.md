@@ -26,6 +26,8 @@
     poetry add dynantic
     ```
 
+For [async support](../guide/async.md), install the `async` extra: `pip install "dynantic[async]"`.
+
 ## Verify Installation
 
 ```python
@@ -45,4 +47,4 @@ Dynantic uses **boto3** under the hood, so it follows the standard AWS credentia
 !!! tip "Lambda / ECS"
     On AWS Lambda or ECS, credentials are provided automatically via the execution role. No configuration needed.
 
-For local development with [LocalStack](../integration/localstack.md), see the integration guide.
+For local development, see the [AWS Emulator](../integration/aws-emulator.md) and [LocalStack](../integration/localstack.md) guides.

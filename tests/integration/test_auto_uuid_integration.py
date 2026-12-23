@@ -1,4 +1,4 @@
-"""Integration tests for auto-UUID field support against LocalStack."""
+"""Integration tests for auto-UUID field support against AWS Emulator."""
 
 from uuid import UUID
 
@@ -9,7 +9,7 @@ from dynantic.exceptions import ConditionalCheckFailedError
 
 
 @pytest.fixture
-def auto_uuid_model(localstack_client):
+def auto_uuid_model(dynamodb_client):
     """Model with auto-UUID partition key."""
 
     class AutoItem(DynamoModel):
@@ -20,12 +20,12 @@ def auto_uuid_model(localstack_client):
         name: str
         value: int = 0
 
-    AutoItem.set_client(localstack_client)
+    AutoItem.set_client(dynamodb_client)
     return AutoItem
 
 
 @pytest.fixture
-def auto_uuid_composite_model(localstack_client):
+def auto_uuid_composite_model(dynamodb_client):
     """Model with auto-UUID PK and SK."""
 
     class AutoComposite(DynamoModel):
@@ -36,19 +36,19 @@ def auto_uuid_composite_model(localstack_client):
         sk: UUID = SortKey(auto=True)
         name: str
 
-    AutoComposite.set_client(localstack_client)
+    AutoComposite.set_client(dynamodb_client)
     return AutoComposite
 
 
 @pytest.fixture
-def clean_auto_uuid_tables(localstack_helper, auto_uuid_model, auto_uuid_composite_model):
+def clean_auto_uuid_tables(table_helper, auto_uuid_model, auto_uuid_composite_model):
     """Creates fresh tables for auto-UUID integration tests."""
-    localstack_helper.create_table(
+    table_helper.create_table(
         table_name=auto_uuid_model._meta.table_name,
         pk_name=auto_uuid_model._meta.pk_name,
         pk_type="S",
     )
-    localstack_helper.create_table(
+    table_helper.create_table(
         table_name=auto_uuid_composite_model._meta.table_name,
         pk_name=auto_uuid_composite_model._meta.pk_name,
         pk_type="S",
@@ -56,11 +56,11 @@ def clean_auto_uuid_tables(localstack_helper, auto_uuid_model, auto_uuid_composi
         sk_type="S",
     )
 
-    localstack_helper.clear_table(
+    table_helper.clear_table(
         table_name=auto_uuid_model._meta.table_name,
         pk_name=auto_uuid_model._meta.pk_name,
     )
-    localstack_helper.clear_table(
+    table_helper.clear_table(
         table_name=auto_uuid_composite_model._meta.table_name,
         pk_name=auto_uuid_composite_model._meta.pk_name,
         sk_name=auto_uuid_composite_model._meta.sk_name,
@@ -69,11 +69,11 @@ def clean_auto_uuid_tables(localstack_helper, auto_uuid_model, auto_uuid_composi
     yield
 
     try:
-        localstack_helper.clear_table(
+        table_helper.clear_table(
             table_name=auto_uuid_model._meta.table_name,
             pk_name=auto_uuid_model._meta.pk_name,
         )
-        localstack_helper.clear_table(
+        table_helper.clear_table(
             table_name=auto_uuid_composite_model._meta.table_name,
             pk_name=auto_uuid_composite_model._meta.pk_name,
             sk_name=auto_uuid_composite_model._meta.sk_name,
@@ -123,9 +123,7 @@ class TestAutoUUIDCreateAndGet:
         with pytest.raises(ConditionalCheckFailedError):
             auto_uuid_model.create(item_id=explicit_id, name="Second")
 
-    def test_create_composite_key(
-        self, clean_auto_uuid_tables, auto_uuid_composite_model
-    ):
+    def test_create_composite_key(self, clean_auto_uuid_tables, auto_uuid_composite_model):
         """create() with composite key generates both UUIDs."""
         item = auto_uuid_composite_model.create(name="Composite")
 

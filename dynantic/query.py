@@ -206,18 +206,7 @@ class DynamoQueryBuilder(BaseBuilder[T]):
         Uses a Paginator to automatically handle 'LastEvaluatedKey'.
         """
         kwargs = self._build_query_kwargs()
-
-        logger.info(
-            "Starting query iteration",
-            extra={
-                "table": self.config.table_name,
-                "index": self.index_name,
-                "pk_hash": redact_key(self.pk_val),
-                "has_filter": bool(self.filter_conditions),
-                "limit": self.limit_val,
-            },
-        )
-
+        self._log_iteration()
         yield from self._paginate_and_yield("query", kwargs)
 
     def page(self, start_key: dict[str, Any] | None = None) -> PageResult[T]:
@@ -239,11 +228,21 @@ class DynamoQueryBuilder(BaseBuilder[T]):
             if page1.has_more:
                 page2 = Message.query("room-1").limit(10).page(start_key=page1.last_evaluated_key)
         """
-        kwargs = self._build_query_kwargs()
+        return self._execute_page(start_key)
 
-        if start_key:
-            kwargs["ExclusiveStartKey"] = self.serializer.to_dynamo(start_key)
+    def _log_iteration(self) -> None:
+        logger.info(
+            "Starting query iteration",
+            extra={
+                "table": self.config.table_name,
+                "index": self.index_name,
+                "pk_hash": redact_key(self.pk_val),
+                "has_filter": bool(self.filter_conditions),
+                "limit": self.limit_val,
+            },
+        )
 
+    def _log_page(self, has_cursor: bool) -> None:
         logger.info(
             "Executing query page",
             extra={
@@ -252,8 +251,6 @@ class DynamoQueryBuilder(BaseBuilder[T]):
                 "pk_hash": redact_key(self.pk_val),
                 "has_filter": bool(self.filter_conditions),
                 "limit": self.limit_val,
-                "has_cursor": start_key is not None,
+                "has_cursor": has_cursor,
             },
         )
-
-        return self._execute_page("query", kwargs)

@@ -11,9 +11,22 @@ from contextvars import ContextVar
 from typing import Any
 
 import boto3
+from botocore.client import BaseClient
 
 _global_client: Any | None = None
 _client_context: ContextVar[Any | None] = ContextVar("dynamo_client", default=None)
+
+
+def _validate_client(client: Any) -> None:
+    """Rejects async clients: sync calls would create coroutines that never run."""
+    if isinstance(client, BaseClient) and hasattr(client, "__aenter__"):
+        raise TypeError("Expected a sync boto3 client, got an async one. Use set_async_client().")
+
+
+def current_client() -> Any | None:
+    """Returns the context-local or global client, without creating a default one."""
+    ctx_client = _client_context.get()
+    return ctx_client if ctx_client is not None else _global_client
 
 
 def get_client() -> Any:
@@ -26,17 +39,11 @@ def get_client() -> Any:
         2. Global default (set via set_client)
         3. Auto-created default client
     """
-    # 1. Check ContextVar (Thread-safe/Async-safe override)
-    ctx_client = _client_context.get()
-    if ctx_client is not None:
-        return ctx_client
-
-    # 2. Check Global Default
     global _global_client
-    if _global_client is not None:
-        return _global_client
+    client = current_client()
+    if client is not None:
+        return client
 
-    # 3. Initialize Default Global Client
     _global_client = boto3.client("dynamodb")
     return _global_client
 
@@ -47,6 +54,7 @@ def set_client(client: Any) -> None:
     Useful for testing or advanced configurations.
     """
     global _global_client
+    _validate_client(client)
     _global_client = client
 
 
@@ -60,6 +68,7 @@ def using_client(client: Any) -> Generator[None, None, None]:
         with using_client(my_client):
             User.get("...")
     """
+    _validate_client(client)
     token = _client_context.set(client)
     try:
         yield

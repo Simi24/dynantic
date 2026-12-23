@@ -1,8 +1,8 @@
 """
-Integration tests for scan operations against LocalStack.
+Integration tests for scan operations against AWS Emulator.
 
 These tests verify that DynamoModel.scan() works correctly with real DynamoDB
-through LocalStack, including pagination and filtering.
+through AWS Emulator, including pagination and filtering.
 """
 
 import pytest

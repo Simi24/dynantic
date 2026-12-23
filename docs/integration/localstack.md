@@ -77,7 +77,7 @@ def create_test_table(dynamo_client):
 
 ## CI with GitHub Actions
 
-The CI workflow runs integration tests against LocalStack as a service container:
+Run LocalStack as a service container:
 
 ```yaml
 services:

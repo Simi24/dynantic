@@ -1,7 +1,7 @@
 """
 Integration tests for polymorphism/single-table design functionality.
 
-Tests polymorphic queries and scans against LocalStack.
+Tests polymorphic queries and scans against AWS Emulator.
 """
 
 from collections.abc import Generator
@@ -18,7 +18,7 @@ class TestPolymorphismIntegration:
 
     @pytest.fixture
     def polymorphic_table(
-        self, localstack_client: Any, localstack_helper: Any
+        self, dynamodb_client: Any, table_helper: Any
     ) -> Generator[tuple[type[DynamoModel], type[DynamoModel], type[DynamoModel]], None, None]:
         """Create polymorphic models and table."""
 
@@ -42,17 +42,17 @@ class TestPolymorphismIntegration:
             items: list[str] = []
 
         # Set client
-        MyTable.set_client(localstack_client)
-        User.set_client(localstack_client)
-        Order.set_client(localstack_client)
+        MyTable.set_client(dynamodb_client)
+        User.set_client(dynamodb_client)
+        Order.set_client(dynamodb_client)
 
         # Create table
-        localstack_helper.create_table(table_name="polymorphic_test", pk_name="pk", sk_name="sk")
+        table_helper.create_table(table_name="polymorphic_test", pk_name="pk", sk_name="sk")
 
         yield MyTable, User, Order
 
         # Cleanup
-        localstack_helper.clear_table("polymorphic_test", "pk", "sk")
+        table_helper.clear_table("polymorphic_test", "pk", "sk")
 
     def test_save_and_query_mixed_entities(self, polymorphic_table) -> None:
         """Query from base class should return mixed entity types."""

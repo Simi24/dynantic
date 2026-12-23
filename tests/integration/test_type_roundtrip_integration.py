@@ -2,7 +2,7 @@
 Integration tests for comprehensive Python type support in Dynantic.
 
 These tests verify that complex Python types (datetime, UUID, Enum, float, sets)
-work correctly through full save/load cycles with LocalStack.
+work correctly through full save/load cycles with AWS Emulator.
 Float values are transparently converted to Decimal for DynamoDB storage.
 """
 

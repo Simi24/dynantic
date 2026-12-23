@@ -2,7 +2,7 @@
 Shared pytest fixtures and configuration for Dynantic tests.
 
 This module provides common fixtures used across unit and integration tests,
-including mocked boto3 clients, LocalStack clients, and test model definitions.
+including mocked boto3 clients, AWS Emulator clients, and test model definitions.
 """
 
 import os
@@ -15,9 +15,10 @@ import boto3
 import pytest
 
 from dynantic import DynamoModel, Key, SortKey
+from tests.helpers.emulator import client_kwargs
 
 if TYPE_CHECKING:
-    from tests.helpers.localstack import LocalStackHelper
+    from tests.helpers.tables import TableHelper
 
 
 class UserStatus(Enum):
@@ -29,30 +30,27 @@ class UserStatus(Enum):
 def pytest_configure(config):
     """Configure pytest markers."""
     config.addinivalue_line("markers", "unit: Unit tests with mocked dependencies")
-    config.addinivalue_line("markers", "integration: Integration tests against LocalStack")
+    config.addinivalue_line("markers", "integration: Integration tests against AWS Emulator")
     config.addinivalue_line("markers", "slow: Slow tests that may take longer")
 
 
-@pytest.fixture(scope="session")
-def localstack_endpoint() -> str:
-    """Get LocalStack endpoint URL from environment or default."""
-    return os.getenv("LOCALSTACK_ENDPOINT", "http://localhost:4566")
+@pytest.fixture(scope="session", autouse=True)
+def async_parity():
+    """With DYNANTIC_TEST_ASYNC=1, runs the sync API of every test through the async one."""
+    if os.getenv("DYNANTIC_TEST_ASYNC") != "1":
+        yield
+        return
+
+    from tests.helpers.async_parity import route_sync_api_through_async
+
+    with route_sync_api_through_async(client_kwargs()):
+        yield
 
 
 @pytest.fixture(scope="session")
-def localstack_client(localstack_endpoint: str):
-    """
-    Creates a boto3 client connected to LocalStack.
-
-    This fixture is session-scoped to avoid creating multiple clients.
-    """
-    return boto3.client(
-        "dynamodb",
-        endpoint_url=localstack_endpoint,
-        region_name="eu-south-1",
-        aws_access_key_id="test",
-        aws_secret_access_key="test",
-    )
+def dynamodb_client():
+    """boto3 client connected to AWS Emulator, shared by the whole session."""
+    return boto3.client("dynamodb", **client_kwargs())
 
 
 @pytest.fixture
@@ -112,7 +110,7 @@ def sample_message_model():
 
 
 @pytest.fixture
-def clean_table(localstack_client, request):
+def clean_table(dynamodb_client, request):
     """
     Creates a fresh DynamoDB table for each test and cleans up after.
 
@@ -142,26 +140,26 @@ def clean_table(localstack_client, request):
         attr_defs.append({"AttributeName": sk_name, "AttributeType": "S"})
 
     try:
-        localstack_client.create_table(
+        dynamodb_client.create_table(
             TableName=table_name,
             KeySchema=key_schema,
             AttributeDefinitions=attr_defs,
-            ProvisionedThroughput={"ReadCapacityUnits": 5, "WriteCapacityUnits": 5},
+            BillingMode="PAY_PER_REQUEST",
         )
-    except localstack_client.exceptions.ResourceInUseException:
+    except dynamodb_client.exceptions.ResourceInUseException:
         # Table already exists, delete all items
         pass
 
     # Wait for table to be active
-    localstack_client.get_waiter("table_exists").wait(TableName=table_name)
+    dynamodb_client.get_waiter("table_exists").wait(TableName=table_name)
 
     # Clean up any existing items
-    _delete_all_items(localstack_client, table_name, pk_name, sk_name)
+    _delete_all_items(dynamodb_client, table_name, pk_name, sk_name)
 
     yield table_name
 
     # Cleanup: delete all items after test
-    _delete_all_items(localstack_client, table_name, pk_name, sk_name)
+    _delete_all_items(dynamodb_client, table_name, pk_name, sk_name)
 
 
 def _delete_all_items(client, table_name: str, pk_name: str, sk_name: str | None):
@@ -264,19 +262,19 @@ def mock_serializer():
 
 
 @pytest.fixture(scope="session")
-def localstack_helper(localstack_endpoint: str) -> "LocalStackHelper":
-    """Provides a LocalStackHelper instance for integration tests."""
-    from tests.helpers.localstack import LocalStackHelper
+def table_helper(dynamodb_client) -> "TableHelper":
+    """Provides a TableHelper instance for integration tests."""
+    from tests.helpers.tables import TableHelper
 
-    return LocalStackHelper(endpoint_url=localstack_endpoint)
+    return TableHelper(dynamodb_client)
 
 
 @pytest.fixture
-def integration_user_model(localstack_client):
+def integration_user_model(dynamodb_client):
     """
-    Returns a User model class configured for LocalStack integration tests.
+    Returns a User model class configured for AWS Emulator integration tests.
 
-    This model has only a partition key (email) and uses the LocalStack client.
+    This model has only a partition key (email) and uses the AWS Emulator client.
     """
     from dynantic import DynamoModel, Key
 
@@ -291,15 +289,15 @@ def integration_user_model(localstack_client):
         tags: list[str] = []
         active: bool = True
 
-    # Set the LocalStack client
-    User.set_client(localstack_client)
+    # Set the AWS Emulator client
+    User.set_client(dynamodb_client)
     return User
 
 
 @pytest.fixture
-def integration_message_model(localstack_client):
+def integration_message_model(dynamodb_client):
     """
-    Returns a Message model class configured for LocalStack integration tests.
+    Returns a Message model class configured for AWS Emulator integration tests.
 
     This model has both partition key (room_id) and sort key (timestamp).
     """
@@ -315,26 +313,26 @@ def integration_message_model(localstack_client):
         user: str
         likes: int = 0
 
-    # Set the LocalStack client
-    Message.set_client(localstack_client)
+    # Set the AWS Emulator client
+    Message.set_client(dynamodb_client)
     return Message
 
 
 @pytest.fixture
-def clean_integration_tables(localstack_helper, integration_user_model, integration_message_model):
+def clean_integration_tables(table_helper, integration_user_model, integration_message_model):
     """
     Creates fresh tables for integration tests and cleans up after.
 
     This fixture ensures tables exist and are empty before each test.
     """
     # Create tables
-    localstack_helper.create_table(
+    table_helper.create_table(
         table_name=integration_user_model._meta.table_name,
         pk_name=integration_user_model._meta.pk_name,
         pk_type="S",
     )
 
-    localstack_helper.create_table(
+    table_helper.create_table(
         table_name=integration_message_model._meta.table_name,
         pk_name=integration_message_model._meta.pk_name,
         pk_type="S",
@@ -343,12 +341,12 @@ def clean_integration_tables(localstack_helper, integration_user_model, integrat
     )
 
     # Clear any existing data
-    localstack_helper.clear_table(
+    table_helper.clear_table(
         table_name=integration_user_model._meta.table_name,
         pk_name=integration_user_model._meta.pk_name,
     )
 
-    localstack_helper.clear_table(
+    table_helper.clear_table(
         table_name=integration_message_model._meta.table_name,
         pk_name=integration_message_model._meta.pk_name,
         sk_name=integration_message_model._meta.sk_name,
@@ -358,11 +356,11 @@ def clean_integration_tables(localstack_helper, integration_user_model, integrat
 
     # Cleanup after test
     try:
-        localstack_helper.clear_table(
+        table_helper.clear_table(
             table_name=integration_user_model._meta.table_name,
             pk_name=integration_user_model._meta.pk_name,
         )
-        localstack_helper.clear_table(
+        table_helper.clear_table(
             table_name=integration_message_model._meta.table_name,
             pk_name=integration_message_model._meta.pk_name,
             sk_name=integration_message_model._meta.sk_name,
@@ -376,9 +374,9 @@ def clean_integration_tables(localstack_helper, integration_user_model, integrat
 
 
 @pytest.fixture
-def integration_order_model(localstack_client):
+def integration_order_model(dynamodb_client):
     """
-    Returns an Order model class with GSIs configured for LocalStack integration tests.
+    Returns an Order model class with GSIs configured for AWS Emulator integration tests.
 
     This model has:
     - Primary key: order_id
@@ -398,13 +396,13 @@ def integration_order_model(localstack_client):
         amount: float
         items: list[str] = []
 
-    # Set the LocalStack client
-    Order.set_client(localstack_client)
+    # Set the AWS Emulator client
+    Order.set_client(dynamodb_client)
     return Order
 
 
 @pytest.fixture
-def clean_gsi_tables(localstack_helper, integration_order_model):
+def clean_gsi_tables(table_helper, integration_order_model):
     """
     Creates fresh tables with GSIs for integration tests and cleans up after.
 
@@ -427,7 +425,7 @@ def clean_gsi_tables(localstack_helper, integration_order_model):
     ]
 
     # Create table with GSIs
-    localstack_helper.create_table_with_gsi(
+    table_helper.create_table_with_gsi(
         table_name=integration_order_model._meta.table_name,
         pk_name=integration_order_model._meta.pk_name,
         pk_type="S",
@@ -435,7 +433,7 @@ def clean_gsi_tables(localstack_helper, integration_order_model):
     )
 
     # Clear any existing data
-    localstack_helper.clear_table(
+    table_helper.clear_table(
         table_name=integration_order_model._meta.table_name,
         pk_name=integration_order_model._meta.pk_name,
     )
@@ -444,7 +442,7 @@ def clean_gsi_tables(localstack_helper, integration_order_model):
 
     # Cleanup after test
     try:
-        localstack_helper.clear_table(
+        table_helper.clear_table(
             table_name=integration_order_model._meta.table_name,
             pk_name=integration_order_model._meta.pk_name,
         )
@@ -517,7 +515,7 @@ def sample_orders_data() -> list[dict[str, Any]]:
 
 
 @pytest.fixture
-def comprehensive_user_model(localstack_client):
+def comprehensive_user_model(dynamodb_client):
     """
     Returns a User model class with comprehensive Python types for testing.
 
@@ -538,13 +536,13 @@ def comprehensive_user_model(localstack_client):
         tags: set[str] = set()  # Will be stored as List in DynamoDB
         permissions: set[str] = set()
 
-    # Set the LocalStack client
-    ComprehensiveUser.set_client(localstack_client)
+    # Set the AWS Emulator client
+    ComprehensiveUser.set_client(dynamodb_client)
     return ComprehensiveUser
 
 
 @pytest.fixture
-def comprehensive_message_model(localstack_client):
+def comprehensive_message_model(dynamodb_client):
     """
     Returns a Message model class with datetime sort key.
 
@@ -562,8 +560,8 @@ def comprehensive_message_model(localstack_client):
         user: str
         likes: int = 0
 
-    # Set the LocalStack client
-    ComprehensiveMessage.set_client(localstack_client)
+    # Set the AWS Emulator client
+    ComprehensiveMessage.set_client(dynamodb_client)
     return ComprehensiveMessage
 
 
@@ -594,22 +592,20 @@ def sample_comprehensive_message_data() -> dict[str, Any]:
 
 
 @pytest.fixture
-def clean_comprehensive_tables(
-    localstack_helper, comprehensive_user_model, comprehensive_message_model
-):
+def clean_comprehensive_tables(table_helper, comprehensive_user_model, comprehensive_message_model):
     """
     Creates fresh tables for comprehensive type tests and cleans up after.
 
     This fixture ensures tables exist and are empty before each test.
     """
     # Create tables
-    localstack_helper.create_table(
+    table_helper.create_table(
         table_name=comprehensive_user_model._meta.table_name,
         pk_name=comprehensive_user_model._meta.pk_name,
         pk_type="S",
     )
 
-    localstack_helper.create_table(
+    table_helper.create_table(
         table_name=comprehensive_message_model._meta.table_name,
         pk_name=comprehensive_message_model._meta.pk_name,
         pk_type="S",
@@ -618,12 +614,12 @@ def clean_comprehensive_tables(
     )
 
     # Clear any existing data
-    localstack_helper.clear_table(
+    table_helper.clear_table(
         table_name=comprehensive_user_model._meta.table_name,
         pk_name=comprehensive_user_model._meta.pk_name,
     )
 
-    localstack_helper.clear_table(
+    table_helper.clear_table(
         table_name=comprehensive_message_model._meta.table_name,
         pk_name=comprehensive_message_model._meta.pk_name,
         sk_name=comprehensive_message_model._meta.sk_name,
@@ -633,11 +629,11 @@ def clean_comprehensive_tables(
 
     # Cleanup after test
     try:
-        localstack_helper.clear_table(
+        table_helper.clear_table(
             table_name=comprehensive_user_model._meta.table_name,
             pk_name=comprehensive_user_model._meta.pk_name,
         )
-        localstack_helper.clear_table(
+        table_helper.clear_table(
             table_name=comprehensive_message_model._meta.table_name,
             pk_name=comprehensive_message_model._meta.pk_name,
             sk_name=comprehensive_message_model._meta.sk_name,
@@ -651,7 +647,7 @@ def clean_comprehensive_tables(
 
 
 @pytest.fixture
-def integration_ttl_model(localstack_client):
+def integration_ttl_model(dynamodb_client):
     """
     Returns a model with a datetime TTL field for integration tests.
     """
@@ -665,12 +661,12 @@ def integration_ttl_model(localstack_client):
         user_id: str
         expires_at: datetime = TTL()
 
-    Session.set_client(localstack_client)
+    Session.set_client(dynamodb_client)
     return Session
 
 
 @pytest.fixture
-def integration_ttl_int_model(localstack_client):
+def integration_ttl_int_model(dynamodb_client):
     """
     Returns a model with an int TTL field for integration tests.
     """
@@ -683,29 +679,29 @@ def integration_ttl_int_model(localstack_client):
         token_id: str = Key()
         ttl: int = TTL()
 
-    Token.set_client(localstack_client)
+    Token.set_client(dynamodb_client)
     return Token
 
 
 @pytest.fixture
-def clean_ttl_tables(localstack_helper, integration_ttl_model, integration_ttl_int_model):
+def clean_ttl_tables(table_helper, integration_ttl_model, integration_ttl_int_model):
     """Creates fresh tables for TTL integration tests and cleans up after."""
-    localstack_helper.create_table(
+    table_helper.create_table(
         table_name=integration_ttl_model._meta.table_name,
         pk_name=integration_ttl_model._meta.pk_name,
         pk_type="S",
     )
-    localstack_helper.create_table(
+    table_helper.create_table(
         table_name=integration_ttl_int_model._meta.table_name,
         pk_name=integration_ttl_int_model._meta.pk_name,
         pk_type="S",
     )
 
-    localstack_helper.clear_table(
+    table_helper.clear_table(
         table_name=integration_ttl_model._meta.table_name,
         pk_name=integration_ttl_model._meta.pk_name,
     )
-    localstack_helper.clear_table(
+    table_helper.clear_table(
         table_name=integration_ttl_int_model._meta.table_name,
         pk_name=integration_ttl_int_model._meta.pk_name,
     )
@@ -713,11 +709,11 @@ def clean_ttl_tables(localstack_helper, integration_ttl_model, integration_ttl_i
     yield
 
     try:
-        localstack_helper.clear_table(
+        table_helper.clear_table(
             table_name=integration_ttl_model._meta.table_name,
             pk_name=integration_ttl_model._meta.pk_name,
         )
-        localstack_helper.clear_table(
+        table_helper.clear_table(
             table_name=integration_ttl_int_model._meta.table_name,
             pk_name=integration_ttl_int_model._meta.pk_name,
         )
