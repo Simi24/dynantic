@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.6.0](https://github.com/Simi24/dynantic/compare/dynantic-v0.5.0...dynantic-v0.6.0) (2026-12-23)
+
+
+### Features
+
+* ✨ add a configurable retry policy to batch operations ([3ba91ab](https://github.com/Simi24/dynantic/commit/3ba91ab8402ab79f6cb719dad1f6ffe448340815))
+* add a configurable retry policy to batch operations ([5196acc](https://github.com/Simi24/dynantic/commit/5196accd3deb0e396abd29b4fcf7a534eafe2ade))
+
+
+### Bug Fixes
+
+* 🐛 expose dynantic.__version__ as documented ([69edf2c](https://github.com/Simi24/dynantic/commit/69edf2c3afd7fcf80b2fb1f8e387f0ba977cca2c))
+* expose dynantic.__version__ as documented ([f04ece7](https://github.com/Simi24/dynantic/commit/f04ece7ada556f1876c3ed78414de05e6d2b1caf))
+
 ## [0.5.0](https://github.com/Simi24/dynantic/compare/dynantic-v0.4.0...dynantic-v0.5.0) (2026-12-23)
 
 
